@@ -570,15 +570,47 @@ if NUM_CORES > 32:
 # ==========================================
 # 2. PARALLEL WORKER FUNCTION (Only for Twb)
 # ==========================================
+# def compute_twb_chunk(args):
+#     """
+#     Worker function taking pure 1D NumPy arrays to avoid Pandas pickling overhead.
+#     Unpacks arguments so we can track exactly which chunk and PID is running.
+#     """
+#     chunk_id, total_chunks, press_m, temp_m, rh_m = args
+#     pid = os.getpid()
+    
+#     # flush=True forces the print to show up in the SLURM log immediately!
+#     print(f"  -> [Worker PID {pid}] Started Chunk {chunk_id}/{total_chunks} ({len(temp_m):,} rows)...", flush=True)
+    
+#     import metpy.calc as mpcalc
+#     from metpy.units import units
+#     import warnings
+#     warnings.filterwarnings('ignore') 
+
+#     press_qty = press_m * units.Pa
+#     temp_qty = temp_m * units.degC
+#     rh_qty = rh_m * units.percent
+    
+#     dewpt = mpcalc.dewpoint_from_relative_humidity(temp_qty, rh_qty)
+#     twb = mpcalc.wet_bulb_temperature(press_qty, temp_qty, dewpt)
+    
+#     print(f"  -> [Worker PID {pid}] Finished Chunk {chunk_id}/{total_chunks}.", flush=True)
+#     return twb.m
+
+
 def compute_twb_chunk(args):
-    """
-    Worker function taking pure 1D NumPy arrays to avoid Pandas pickling overhead.
-    Unpacks arguments so we can track exactly which chunk and PID is running.
-    """
-    chunk_id, total_chunks, press_m, temp_m, rh_m = args
+    state_abb, chunk_id, total_chunks, press_m, temp_m, rh_m = args
     pid = os.getpid()
     
-    # flush=True forces the print to show up in the SLURM log immediately!
+    # Define the checkpoint filename
+    os.makedirs('./twb_checkpoints', exist_ok=True)
+    checkpoint_file = f'./twb_checkpoints/{state_abb}_twb_chunk_{chunk_id}.npy'
+    
+    # --- CHECKPOINT: IF EXISTS, LOAD AND SKIP ---
+    if os.path.exists(checkpoint_file):
+        print(f"  -> [Worker PID {pid}] SKIP Chunk {chunk_id}/{total_chunks} (Loaded from checkpoint)", flush=True)
+        return np.load(checkpoint_file)
+    
+    # --- OTHERWISE, COMPUTE ---
     print(f"  -> [Worker PID {pid}] Started Chunk {chunk_id}/{total_chunks} ({len(temp_m):,} rows)...", flush=True)
     
     import metpy.calc as mpcalc
@@ -593,13 +625,82 @@ def compute_twb_chunk(args):
     dewpt = mpcalc.dewpoint_from_relative_humidity(temp_qty, rh_qty)
     twb = mpcalc.wet_bulb_temperature(press_qty, temp_qty, dewpt)
     
-    print(f"  -> [Worker PID {pid}] Finished Chunk {chunk_id}/{total_chunks}.", flush=True)
+    # --- SAVE CHECKPOINT BEFORE RETURNING ---
+    np.save(checkpoint_file, twb.m)
+    print(f"  -> [Worker PID {pid}] Finished & Saved Chunk {chunk_id}/{total_chunks}.", flush=True)
+    
     return twb.m
 
 # ==========================================
 # 3. DATA PROCESSING FUNCTION
 # ==========================================
+# def extract_and_compute_state(state_abb, nldas_file, dc_df):
+#     print(f"\n--- Processing {state_abb} ---", flush=True)
+#     state_dcs = dc_df[dc_df['state_abb'] == state_abb]
+    
+#     print(f"[{state_abb}] Extracting {len(state_dcs)} datacenters from NetCDF...", flush=True)
+#     with xr.open_dataset(nldas_file) as ds:
+#         lats = xr.DataArray(state_dcs['lat'].values, dims='datacenter')
+#         lons = xr.DataArray(state_dcs['lon'].values, dims='datacenter')
+#         ds_pts = ds.sel(lat=lats, lon=lons, method='nearest').compute()
+#         df = ds_pts.to_dataframe().reset_index()
+    
+#     tz_offset = -6 if state_abb == 'TX' else -5
+#     df['time'] = df['time'] + pd.Timedelta(hours=tz_offset)
+#     df['Month'] = df['time'].dt.month
+#     df['Hour'] = df['time'].dt.hour
+#     df['Day_Night'] = np.where((df['Hour'] >= 7) & (df['Hour'] < 19), 'Day', 'Night')
+    
+#     print(f"[{state_abb}] Vectorizing Enthalpy and Relative Humidity (Fast)...", flush=True)
+#     temp_m = df['Tair_C'].values
+#     qair_m = df['Qair'].values
+#     press_m = df.get('PSurf', np.full(len(df), 101325)).values
+    
+#     df['Enthalpy'] = 1.006 * temp_m + qair_m * (2501 + 1.86 * temp_m)
+    
+#     import metpy.calc as mpcalc
+#     from metpy.units import units
+#     if 'RH' not in df.columns:
+#         rh_calc = mpcalc.relative_humidity_from_specific_humidity(
+#             press_m * units.Pa, temp_m * units.degC, qair_m * units('kg/kg')
+#         ) * 100
+#         df['RH'] = rh_calc.m
+        
+#     rh_m = df['RH'].values
+
+#     # Determine chunking strategy
+#     num_chunks = NUM_CORES * 4
+#     press_chunks = np.array_split(press_m, num_chunks)
+#     temp_chunks = np.array_split(temp_m, num_chunks)
+#     rh_chunks = np.array_split(rh_m, num_chunks)
+    
+#     # Bundle the arguments together with chunk IDs for tracking
+#     chunk_args = [
+#         (i + 1, num_chunks, press_chunks[i], temp_chunks[i], rh_chunks[i]) 
+#         for i in range(num_chunks)
+#     ]
+    
+#     print(f"[{state_abb}] Dispatching {num_chunks} chunks to {NUM_CORES} CPU workers...", flush=True)
+    
+#     with ProcessPoolExecutor(max_workers=NUM_CORES) as executor:
+#         # executor.map handles distributing the bundled args to the workers in chronological order
+#         twb_results = list(executor.map(compute_twb_chunk, chunk_args))
+            
+#     print(f"[{state_abb}] Reassembling parallel results...", flush=True)
+#     df['Twb_C'] = np.concatenate(twb_results)
+    
+#     cols_to_keep = ['Month', 'Day_Night', 'Tair_C', 'Twb_C', 'RH', 'Enthalpy']
+#     return df[cols_to_keep].dropna()
+
 def extract_and_compute_state(state_abb, nldas_file, dc_df):
+    os.makedirs('./twb_checkpoints', exist_ok=True)
+    final_state_file = f'./twb_checkpoints/{state_abb}_FINAL_PROCESSED.parquet'
+    
+    # --- STATE CHECKPOINT: Skip everything if the state is fully done ---
+    if os.path.exists(final_state_file):
+        print(f"[{state_abb}] Found completed state file! Loading directly from disk...", flush=True)
+        return pd.read_parquet(final_state_file)
+
     print(f"\n--- Processing {state_abb} ---", flush=True)
     state_dcs = dc_df[dc_df['state_abb'] == state_abb]
     
@@ -633,29 +734,34 @@ def extract_and_compute_state(state_abb, nldas_file, dc_df):
         
     rh_m = df['RH'].values
 
-    # Determine chunking strategy
     num_chunks = NUM_CORES * 4
     press_chunks = np.array_split(press_m, num_chunks)
     temp_chunks = np.array_split(temp_m, num_chunks)
     rh_chunks = np.array_split(rh_m, num_chunks)
     
-    # Bundle the arguments together with chunk IDs for tracking
+    # ADD state_abb as the first argument so the worker knows what to name the file
     chunk_args = [
-        (i + 1, num_chunks, press_chunks[i], temp_chunks[i], rh_chunks[i]) 
+        (state_abb, i + 1, num_chunks, press_chunks[i], temp_chunks[i], rh_chunks[i]) 
         for i in range(num_chunks)
     ]
     
     print(f"[{state_abb}] Dispatching {num_chunks} chunks to {NUM_CORES} CPU workers...", flush=True)
     
     with ProcessPoolExecutor(max_workers=NUM_CORES) as executor:
-        # executor.map handles distributing the bundled args to the workers in chronological order
         twb_results = list(executor.map(compute_twb_chunk, chunk_args))
             
     print(f"[{state_abb}] Reassembling parallel results...", flush=True)
     df['Twb_C'] = np.concatenate(twb_results)
     
     cols_to_keep = ['Month', 'Day_Night', 'Tair_C', 'Twb_C', 'RH', 'Enthalpy']
-    return df[cols_to_keep].dropna()
+    final_df = df[cols_to_keep].dropna()
+    
+    # --- SAVE THE FINAL STATE DATAFRAME BEFORE RETURNING ---
+    print(f"[{state_abb}] Saving completed dataframe to {final_state_file}...", flush=True)
+    final_df.to_parquet(final_state_file)
+    
+    return final_df
+
 
 # ==========================================
 # 4. MAIN EXECUTION & PLOTTING
