@@ -36,14 +36,68 @@ TX_BOUNDS = {'lat_min': 32.3, 'lat_max': 33.3, 'lon_min': -97.5, 'lon_max': -96.
 # ==========================================
 # 1. EXPOSURE CALCULATION (ALL 3 METRICS)
 # ==========================================
+# def get_historical_exposures(nldas_path, dc_df):
+#     """
+#     Extracts time series for each datacenter, calculates Wet Bulb, Dry Bulb, 
+#     and Enthalpy, and returns the 99.6th percentile for each facility.
+#     """
+#     print(f"Loading NLDAS data from {nldas_path}...")
+    
+#     # Use open_mfdataset if dealing with multiple files, else open_dataset
+#     if '*' in nldas_path or '?' in nldas_path:
+#         ds = xr.open_mfdataset(nldas_path, chunks='auto')[['Tair_C', 'Qair', 'PSurf']]
+#     else:
+#         ds = xr.open_dataset(nldas_path)[['Tair_C', 'Qair', 'PSurf']]
+    
+#     print(f"Finding nearest neighbors for {len(dc_df)} facilities...")
+#     lat_idxs = [np.abs(ds.lat.values - lat).argmin() for lat in dc_df['lat'].values]
+#     lon_idxs = [np.abs(ds.lon.values - lon).argmin() for lon in dc_df['lon'].values]
+    
+#     # Extract point time series and compute (brings subset into memory for fast Pandas math)
+#     ds_pts = ds.isel(
+#         lat=xr.DataArray(lat_idxs, dims='datacenter'), 
+#         lon=xr.DataArray(lon_idxs, dims='datacenter')
+#     ).compute()
+    
+#     df = ds_pts.to_dataframe().reset_index()
+#     ds.close()
+    
+#     print("Calculating Thermodynamics (Dry Bulb, Wet Bulb, Enthalpy)...")
+#     # 1. Dry Bulb Temp (Already in dataset as Tair_C)
+#     df['DryBulb_C'] = df['Tair_C']
+    
+#     # 2. Wet Bulb Temp (Via MetPy)
+#     temp = df['Tair_C'].values * units.degC
+#     press = df['PSurf'].values * units.Pa
+#     qair = df['Qair'].values * units('kg/kg')
+    
+#     rh = mpcalc.relative_humidity_from_specific_humidity(press, temp, qair) * 100 * units.percent
+#     dewpt = mpcalc.dewpoint_from_relative_humidity(temp, rh)
+#     df['WetBulb_C'] = mpcalc.wet_bulb_temperature(press, temp, dewpt).m
+    
+#     # 3. Enthalpy (Standard ASHRAE Moist Air Formula: kJ/kg)
+#     # H = 1.006 * T + W * (2501 + 1.86 * T)  where W is specific humidity in kg/kg
+#     df['Enthalpy_kJ_kg'] = 1.006 * df['Tair_C'] + df['Qair'] * (2501 + 1.86 * df['Tair_C'])
+    
+#     print("Extracting 99.6th Percentiles...")
+#     # Group by facility and get extreme metrics
+#     dc_df['Exposure_DryBulb'] = df.groupby('datacenter')['DryBulb_C'].quantile(0.996).values
+#     dc_df['Exposure_WetBulb'] = df.groupby('datacenter')['WetBulb_C'].quantile(0.996).values
+#     dc_df['Exposure_Enthalpy'] = df.groupby('datacenter')['Enthalpy_kJ_kg'].quantile(0.996).values
+    
+#     return dc_df
+
+'''
+metpy is too slow so we are doing this via numpy...
+'''
+
 def get_historical_exposures(nldas_path, dc_df):
     """
-    Extracts time series for each datacenter, calculates Wet Bulb, Dry Bulb, 
-    and Enthalpy, and returns the 99.6th percentile for each facility.
+    Extracts time series for each datacenter, calculates Thermodynamics natively, 
+    and returns the 99.6th percentile for each facility.
     """
     print(f"Loading NLDAS data from {nldas_path}...")
     
-    # Use open_mfdataset if dealing with multiple files, else open_dataset
     if '*' in nldas_path or '?' in nldas_path:
         ds = xr.open_mfdataset(nldas_path, chunks='auto')[['Tair_C', 'Qair', 'PSurf']]
     else:
@@ -53,38 +107,50 @@ def get_historical_exposures(nldas_path, dc_df):
     lat_idxs = [np.abs(ds.lat.values - lat).argmin() for lat in dc_df['lat'].values]
     lon_idxs = [np.abs(ds.lon.values - lon).argmin() for lon in dc_df['lon'].values]
     
-    # Extract point time series and compute (brings subset into memory for fast Pandas math)
+    # Extract point time series into an xarray dataset (shape: time x datacenter)
     ds_pts = ds.isel(
         lat=xr.DataArray(lat_idxs, dims='datacenter'), 
         lon=xr.DataArray(lon_idxs, dims='datacenter')
     ).compute()
     
-    df = ds_pts.to_dataframe().reset_index()
-    ds.close()
-    
     print("Calculating Thermodynamics (Dry Bulb, Wet Bulb, Enthalpy)...")
-    # 1. Dry Bulb Temp (Already in dataset as Tair_C)
-    df['DryBulb_C'] = df['Tair_C']
+    # Extract underlying numpy arrays for blazing fast calculations
+    T = ds_pts['Tair_C'].values       # Temp in C
+    P = ds_pts['PSurf'].values        # Pressure in Pa
+    q = ds_pts['Qair'].values         # Specific humidity in kg/kg
+
+    # 1. Enthalpy (Standard ASHRAE Moist Air Formula: kJ/kg)
+    enthalpy = 1.006 * T + q * (2501 + 1.86 * T)
     
-    # 2. Wet Bulb Temp (Via MetPy)
-    temp = df['Tair_C'].values * units.degC
-    press = df['PSurf'].values * units.Pa
-    qair = df['Qair'].values * units('kg/kg')
-    
-    rh = mpcalc.relative_humidity_from_specific_humidity(press, temp, qair) * 100 * units.percent
-    dewpt = mpcalc.dewpoint_from_relative_humidity(temp, rh)
-    df['WetBulb_C'] = mpcalc.wet_bulb_temperature(press, temp, dewpt).m
-    
-    # 3. Enthalpy (Standard ASHRAE Moist Air Formula: kJ/kg)
-    # H = 1.006 * T + W * (2501 + 1.86 * T)  where W is specific humidity in kg/kg
-    df['Enthalpy_kJ_kg'] = 1.006 * df['Tair_C'] + df['Qair'] * (2501 + 1.86 * df['Tair_C'])
-    
+    # 2. Relative Humidity (%) using pure NumPy (Tetens formula to bypass MetPy overhead)
+    # Vapor pressure (Pa)
+    e = (P * q) / (0.622 + 0.378 * q)
+    # Saturation vapor pressure (Pa)
+    e_s = 611.2 * np.exp((17.67 * T) / (T + 243.5))
+    rh = np.clip((e / e_s) * 100, 0, 100)
+
+    # 3. Wet Bulb Temperature (C) using Stull (2011) Vectorized Empirical Formula
+    # Extremely fast pure-numpy alternative to iterative root-finding
+    wet_bulb = (
+        T * np.arctan(0.151977 * (rh + 8.313659)**0.5) +
+        np.arctan(T + rh) - np.arctan(rh - 1.676331) +
+        0.00391838 * (rh)**1.5 * np.arctan(0.023101 * rh) - 4.686035
+    )
+
+    # Add calculated fields back into xarray object
+    ds_pts['Enthalpy_kJ_kg'] = (ds_pts['Tair_C'].dims, enthalpy)
+    ds_pts['WetBulb_C'] = (ds_pts['Tair_C'].dims, wet_bulb)
+
     print("Extracting 99.6th Percentiles...")
-    # Group by facility and get extreme metrics
-    dc_df['Exposure_DryBulb'] = df.groupby('datacenter')['DryBulb_C'].quantile(0.996).values
-    dc_df['Exposure_WetBulb'] = df.groupby('datacenter')['WetBulb_C'].quantile(0.996).values
-    dc_df['Exposure_Enthalpy'] = df.groupby('datacenter')['Enthalpy_kJ_kg'].quantile(0.996).values
+    # Xarray allows us to calculate the percentile across the 'time' dimension directly
+    p996 = ds_pts.quantile(0.996, dim='time')
     
+    # Assign back to original dataframe
+    dc_df['Exposure_DryBulb'] = p996['Tair_C'].values
+    dc_df['Exposure_WetBulb'] = p996['WetBulb_C'].values
+    dc_df['Exposure_Enthalpy'] = p996['Enthalpy_kJ_kg'].values
+    
+    ds.close()
     return dc_df
 
 
