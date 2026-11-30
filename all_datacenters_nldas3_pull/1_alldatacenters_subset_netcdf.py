@@ -462,6 +462,283 @@ organizes them into states at the end
 
 '''
 
+# import os
+# import glob
+# import numpy as np
+# import pandas as pd
+# import xarray as xr
+# import netCDF4 as nc
+# import warnings
+# import pickle
+# from multiprocessing import Pool, cpu_count
+# from collections import defaultdict
+# import metpy.calc as mpcalc
+# from metpy.units import units
+
+# warnings.filterwarnings('ignore')
+
+# # ==========================================
+# # CONFIGURATION
+# # ==========================================
+# NLDAS_DIR = '/discover/nobackup/projects/eis_nldas3/DATA/forcing/hourly'
+# DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_data_center_atlas_v2026.02.09.csv'
+# OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/nldas_datacenter_subsets'
+
+# # To run ALL states later, just change this to an empty list: TARGET_STATES = []
+# TARGET_STATES = ['TX', 'IL', 'OH', 'VA', 'IA', 'NC', 'NM', 'NE']
+
+# # Checkpoint directory
+# INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, 'intermediate_yearly_checkpoints_wSnow')
+
+# os.makedirs(OUTPUT_DIR, exist_ok=True)
+# os.makedirs(INTERMEDIATE_DIR, exist_ok=True)
+
+# # NLDAS Variable names 
+# VARS_TO_EXTRACT = {
+#     'Tair': 'Tair',    # K
+#     'Qair': 'Qair',    # kg/kg
+#     'PSurf': 'PSurf',  # Pa
+#     'Rainf': 'Rainf',  # kg m-2 s-1 (mm/s),
+#     # 'Snowf': 'Snowf',  # doesn't exist, but Rainf is written as 'total precipitation'
+#     'Wind_N': 'Wind_N',     # m/s
+#     'Wind_E': 'Wind_E'     # m/s
+# }
+
+# slurm_cpus = os.environ.get('SLURM_CPUS_PER_TASK')
+# NUM_WORKERS = int(slurm_cpus) if slurm_cpus else max(1, cpu_count() - 2)
+
+# # ==========================================
+# # 1. GATHER DATACENTER COORDINATES
+# # ==========================================
+# print("Gathering datacenter coordinates from IM3 Atlas...")
+# df_dc = pd.read_csv(DATACENTER_CSV)
+
+# if TARGET_STATES:
+#     df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
+
+# df_meta = pd.DataFrame({
+#     'Station': df_dc['id'].astype(str),
+#     'State': df_dc['state_abb'],
+#     'lat': df_dc['lat'],
+#     'lon': df_dc['lon']
+# })
+
+# stn_names = df_meta['Station'].values
+# # Create a quick lookup dictionary to map station IDs to their states
+# stn_to_state = dict(zip(df_meta['Station'], df_meta['State']))
+
+# print(f"Total datacenters found for processing: {len(df_meta)}")
+
+# for stn in stn_names:
+#     os.makedirs(os.path.join(INTERMEDIATE_DIR, str(stn)), exist_ok=True)
+
+# # ==========================================
+# # 2. FIND & BATCH NLDAS FILES BY YEAR
+# # ==========================================
+# nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
+# print(f"Found {len(nldas_files)} NLDAS files.")
+
+# files_by_year = defaultdict(list)
+# for f in nldas_files:
+#     try:
+#         year = os.path.basename(f).split('.')[1][1:5]
+#         files_by_year[year].append(f)
+#     except Exception:
+#         continue
+
+# # ==========================================
+# # 3. PRE-COMPUTE 15x15 KM BOUNDING BOX INDICES
+# # ==========================================
+# print("Pre-computing bounding box grid indices (~15x15 km)...")
+# with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
+#     lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
+#     lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
+#     grid_lats = ds_ref[lat_var].values
+#     grid_lons = ds_ref[lon_var].values
+
+# DEG_BUFFER = 7.5 / 111.0 
+# stn_boxes = {}
+
+# for _, row in df_meta.iterrows():
+#     stn = row['Station']
+#     stn_lat, stn_lon = row['lat'], row['lon']
+    
+#     y_mask = (grid_lats >= stn_lat - DEG_BUFFER) & (grid_lats <= stn_lat + DEG_BUFFER)
+#     x_mask = (grid_lons >= stn_lon - DEG_BUFFER) & (grid_lons <= stn_lon + DEG_BUFFER)
+    
+#     if not y_mask.any():
+#         y_mask[np.abs(grid_lats - stn_lat).argmin()] = True
+#     if not x_mask.any():
+#         x_mask[np.abs(grid_lons - stn_lon).argmin()] = True
+        
+#     y_indices = np.where(y_mask)[0]
+#     x_indices = np.where(x_mask)[0]
+    
+#     stn_boxes[stn] = {
+#         'y_slice': slice(y_indices[0], y_indices[-1] + 1),
+#         'x_slice': slice(x_indices[0], x_indices[-1] + 1),
+#         'lats': grid_lats[y_indices[0]:y_indices[-1] + 1],
+#         'lons': grid_lons[x_indices[0]:x_indices[-1] + 1]
+#     }
+
+# # ==========================================
+# # 4. YEARLY WORKER FUNCTION (WITH CHECKPOINTS)
+# # ==========================================
+# def process_single_year(batch_data):
+#     year, files = batch_data
+    
+#     all_done = True
+#     for stn in stn_names:
+#         chk_file = os.path.join(INTERMEDIATE_DIR, str(stn), f"{year}.pkl")
+#         if not os.path.exists(chk_file):
+#             all_done = False
+#             break
+            
+#     if all_done:
+#         return year, True 
+    
+#     year_results = {stn: {'times': []} for stn in stn_names}
+#     for stn in stn_names:
+#         # import IPython
+#         # IPython.embed()
+#         for v in VARS_TO_EXTRACT.keys():
+#             year_results[stn][v] = []
+
+#     for f in files:
+#         try:
+#             basename = os.path.basename(f)
+#             date_str = basename.split('.')[1][1:] 
+#             hour_str = basename.split('.')[2][:2] 
+#             dt = pd.to_datetime(f"{date_str}{hour_str}", format="%Y%m%d%H")
+            
+#             with nc.Dataset(f, 'r') as root:
+#                 for stn in stn_names:
+#                     box = stn_boxes[stn]
+#                     year_results[stn]['times'].append(dt)
+                    
+#                     for var_name, nc_var in VARS_TO_EXTRACT.items():
+#                         data_slice = root.variables[nc_var][:, box['y_slice'], box['x_slice']].filled(np.nan)
+#                         year_results[stn][var_name].append(data_slice)
+#         except Exception as e:
+#             continue
+            
+#     for stn in stn_names:
+#         if year_results[stn]['times']:
+#             stn_year_data = {'times': year_results[stn]['times']}
+#             for v in VARS_TO_EXTRACT.keys():
+#                 stn_year_data[v] = np.concatenate(year_results[stn][v], axis=0)
+            
+#             chk_file = os.path.join(INTERMEDIATE_DIR, str(stn), f"{year}.pkl")
+#             with open(chk_file, 'wb') as f:
+#                 pickle.dump(stn_year_data, f)
+                
+#     return year, False
+
+# # ==========================================
+# # 5. EXECUTE BATCHES & ASSEMBLE NetCDF
+# # ==========================================
+# if __name__ == '__main__':
+#     print(f"\nStarting extraction on {NUM_WORKERS} cores...")
+    
+#     tasks = list(files_by_year.items())
+    
+#     with Pool(processes=NUM_WORKERS) as pool:
+#         for year, from_checkpoint in pool.imap_unordered(process_single_year, tasks):
+#             if from_checkpoint:
+#                 print(f"Skipped extracting year {year} (found in checkpoints).")
+#             else:
+#                 print(f"Finished extracting year: {year}")
+
+#     print("\nExtraction complete! Assembling stations and calculating Thermodynamics...")
+    
+#     for stn in stn_names:
+#         # --- NEW: Create State Subfolder ---
+#         state_abbr = stn_to_state[stn]
+#         state_dir = os.path.join(OUTPUT_DIR, state_abbr)
+#         os.makedirs(state_dir, exist_ok=True)
+        
+#         # Route output file into the new state subfolder
+#         out_file = os.path.join(state_dir, f"{stn}_NLDAS_Subset.nc")
+        
+#         if os.path.exists(out_file):
+#             print(f"Final NetCDF for {stn} already exists in {state_abbr} folder. Skipping.")
+#             continue
+            
+#         stn_pickles = glob.glob(os.path.join(INTERMEDIATE_DIR, str(stn), "*.pkl"))
+#         if not stn_pickles:
+#             print(f"No intermediate data found for {stn}. Skipping.")
+#             continue
+            
+#         stn_times = []
+#         stn_vars = {v: [] for v in VARS_TO_EXTRACT.keys()}
+        
+#         for pkl in stn_pickles:
+#             with open(pkl, 'rb') as f:
+#                 yr_data = pickle.load(f)
+#                 stn_times.extend(yr_data['times'])
+#                 for v in VARS_TO_EXTRACT.keys():
+#                     stn_vars[v].append(yr_data[v])
+                    
+#         if not stn_times:
+#             continue
+            
+#         sort_idx = np.argsort(stn_times)
+#         times = np.array(stn_times)[sort_idx]
+        
+#         ds_vars = {}
+#         box = stn_boxes[stn]
+        
+#         for v in VARS_TO_EXTRACT.keys():
+#             arr = np.concatenate(stn_vars[v], axis=0)[sort_idx]
+#             if v == 'Rainf':
+#                 arr = arr * 3600
+#             ds_vars[v] = (['time', 'lat', 'lon'], arr)
+            
+#         ds = xr.Dataset(
+#             data_vars=ds_vars,
+#             coords={
+#                 'time': times,
+#                 'lat': box['lats'],
+#                 'lon': box['lons']
+#             },
+#             attrs={'Datacenter_USAF': stn, 'State': state_abbr, 'Description': '15x15km NLDAS-3 Subset'}
+#         )
+
+#         print(f"Calculating Wet Bulb and Enthalpy for {stn} in {state_abbr}...")
+#         tair_c = (ds['Tair'].values - 273.15) * units.degC
+#         psurf_pa = ds['PSurf'].values * units.Pa
+#         qair = ds['Qair'].values 
+        
+#         rh = mpcalc.relative_humidity_from_specific_humidity(psurf_pa, tair_c, qair)
+#         dewpoint = mpcalc.dewpoint_from_relative_humidity(tair_c, rh)
+        
+#         wet_bulb = mpcalc.wet_bulb_temperature(psurf_pa, tair_c, dewpoint).m
+#         ds['Wet_Bulb_C'] = (['time', 'lat', 'lon'], wet_bulb)
+        
+#         enthalpy = mpcalc.moist_static_energy(psurf_pa, tair_c, dewpoint).m / 1000
+#         ds['Enthalpy_kJ_kg'] = (['time', 'lat', 'lon'], enthalpy)
+
+#         ds.to_netcdf(out_file)
+#         print(f"Saved {out_file}")
+
+#     print("All tasks complete!")
+
+'''
+
+take 3 froze entirely, so now we are going to try this by assigning months to each worker 
+
+'''
+
+'''
+NLDAS-3 Datacenter Extraction (NumPy/NetCDF4 + Thermodynamics)
+
+- Extracts 15km x 15km bounding boxes for datacenters
+- Organizes by state
+- Batched to process by MONTH to minimize NLDAS file reads
+- Calculates Thermodynamics (Dewpoint, Wet-Bulb, Enthalpy) natively with NumPy
+- Atomic writes for safety
+'''
+
 import os
 import glob
 import numpy as np
@@ -472,14 +749,16 @@ import warnings
 import pickle
 from multiprocessing import Pool, cpu_count
 from collections import defaultdict
-import metpy.calc as mpcalc
-from metpy.units import units
 
 warnings.filterwarnings('ignore')
 
 # ==========================================
 # CONFIGURATION
 # ==========================================
+# Toggle this to True for a 1-month, 20-datacenter test run.
+# Set to False for the full production run.
+TEST_MODE = True  
+
 NLDAS_DIR = '/discover/nobackup/projects/eis_nldas3/DATA/forcing/hourly'
 DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_data_center_atlas_v2026.02.09.csv'
 OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/nldas_datacenter_subsets'
@@ -487,8 +766,8 @@ OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/nldas_datacenter_subsets'
 # To run ALL states later, just change this to an empty list: TARGET_STATES = []
 TARGET_STATES = ['TX', 'IL', 'OH', 'VA', 'IA', 'NC', 'NM', 'NE']
 
-# Checkpoint directory
-INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, 'intermediate_yearly_checkpoints_wSnow')
+# Checkpoint directory (updated to monthly)
+INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, 'intermediate_monthly_checkpoints')
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(INTERMEDIATE_DIR, exist_ok=True)
@@ -499,9 +778,8 @@ VARS_TO_EXTRACT = {
     'Qair': 'Qair',    # kg/kg
     'PSurf': 'PSurf',  # Pa
     'Rainf': 'Rainf',  # kg m-2 s-1 (mm/s),
-    # 'Snowf': 'Snowf',  # doesn't exist, but Rainf is written as 'total precipitation'
-    'Wind_N': 'Wind_N',     # m/s
-    'Wind_E': 'Wind_E'     # m/s
+    'Wind_N': 'Wind_N',# m/s
+    'Wind_E': 'Wind_E' # m/s
 }
 
 slurm_cpus = os.environ.get('SLURM_CPUS_PER_TASK')
@@ -523,8 +801,11 @@ df_meta = pd.DataFrame({
     'lon': df_dc['lon']
 })
 
+if TEST_MODE:
+    print("\n!!! TEST MODE ACTIVE: Limiting to 20 datacenters !!!\n")
+    df_meta = df_meta.head(20)
+
 stn_names = df_meta['Station'].values
-# Create a quick lookup dictionary to map station IDs to their states
 stn_to_state = dict(zip(df_meta['Station'], df_meta['State']))
 
 print(f"Total datacenters found for processing: {len(df_meta)}")
@@ -533,18 +814,25 @@ for stn in stn_names:
     os.makedirs(os.path.join(INTERMEDIATE_DIR, str(stn)), exist_ok=True)
 
 # ==========================================
-# 2. FIND & BATCH NLDAS FILES BY YEAR
+# 2. FIND & BATCH NLDAS FILES BY MONTH
 # ==========================================
 nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
 print(f"Found {len(nldas_files)} NLDAS files.")
 
-files_by_year = defaultdict(list)
+files_by_month = defaultdict(list)
 for f in nldas_files:
     try:
-        year = os.path.basename(f).split('.')[1][1:5]
-        files_by_year[year].append(f)
+        # Extracts YYYYMM (e.g. '202301' from '.A20230101.0000.')
+        year_month = os.path.basename(f).split('.')[1][1:7]
+        files_by_month[year_month].append(f)
     except Exception:
         continue
+
+if TEST_MODE and files_by_month:
+    print("\n!!! TEST MODE ACTIVE: Limiting to 1 month of data !!!\n")
+    # Grab just the very first month available
+    first_month = sorted(list(files_by_month.keys()))[0]
+    files_by_month = {first_month: files_by_month[first_month]}
 
 # ==========================================
 # 3. PRE-COMPUTE 15x15 KM BOUNDING BOX INDICES
@@ -582,27 +870,26 @@ for _, row in df_meta.iterrows():
     }
 
 # ==========================================
-# 4. YEARLY WORKER FUNCTION (WITH CHECKPOINTS)
+# 4. MONTHLY WORKER FUNCTION (WITH CHECKPOINTS)
 # ==========================================
-def process_single_year(batch_data):
-    year, files = batch_data
+def process_single_month(batch_data):
+    month, files = batch_data
     
+    # Check if this month is already done for ALL stations
     all_done = True
     for stn in stn_names:
-        chk_file = os.path.join(INTERMEDIATE_DIR, str(stn), f"{year}.pkl")
+        chk_file = os.path.join(INTERMEDIATE_DIR, str(stn), f"{month}.pkl")
         if not os.path.exists(chk_file):
             all_done = False
             break
             
     if all_done:
-        return year, True 
+        return month, True 
     
-    year_results = {stn: {'times': []} for stn in stn_names}
+    month_results = {stn: {'times': []} for stn in stn_names}
     for stn in stn_names:
-        # import IPython
-        # IPython.embed()
         for v in VARS_TO_EXTRACT.keys():
-            year_results[stn][v] = []
+            month_results[stn][v] = []
 
     for f in files:
         try:
@@ -614,25 +901,30 @@ def process_single_year(batch_data):
             with nc.Dataset(f, 'r') as root:
                 for stn in stn_names:
                     box = stn_boxes[stn]
-                    year_results[stn]['times'].append(dt)
+                    month_results[stn]['times'].append(dt)
                     
                     for var_name, nc_var in VARS_TO_EXTRACT.items():
+                        # Extract and immediately cast to float32
                         data_slice = root.variables[nc_var][:, box['y_slice'], box['x_slice']].filled(np.nan)
-                        year_results[stn][var_name].append(data_slice)
+                        month_results[stn][var_name].append(data_slice.astype(np.float32))
         except Exception as e:
             continue
             
+    # Serialize chunked data per station
     for stn in stn_names:
-        if year_results[stn]['times']:
-            stn_year_data = {'times': year_results[stn]['times']}
+        if month_results[stn]['times']:
+            stn_month_data = {'times': month_results[stn]['times']}
             for v in VARS_TO_EXTRACT.keys():
-                stn_year_data[v] = np.concatenate(year_results[stn][v], axis=0)
+                stn_month_data[v] = np.concatenate(month_results[stn][v], axis=0)
             
-            chk_file = os.path.join(INTERMEDIATE_DIR, str(stn), f"{year}.pkl")
-            with open(chk_file, 'wb') as f:
-                pickle.dump(stn_year_data, f)
+            chk_file = os.path.join(INTERMEDIATE_DIR, str(stn), f"{month}.pkl")
+            # Write atomic temp file then replace
+            tmp_chk_file = chk_file + ".tmp"
+            with open(tmp_chk_file, 'wb') as f:
+                pickle.dump(stn_month_data, f)
+            os.replace(tmp_chk_file, chk_file)
                 
-    return year, False
+    return month, False
 
 # ==========================================
 # 5. EXECUTE BATCHES & ASSEMBLE NetCDF
@@ -640,28 +932,26 @@ def process_single_year(batch_data):
 if __name__ == '__main__':
     print(f"\nStarting extraction on {NUM_WORKERS} cores...")
     
-    tasks = list(files_by_year.items())
+    tasks = list(files_by_month.items())
     
     with Pool(processes=NUM_WORKERS) as pool:
-        for year, from_checkpoint in pool.imap_unordered(process_single_year, tasks):
+        for month, from_checkpoint in pool.imap_unordered(process_single_month, tasks):
             if from_checkpoint:
-                print(f"Skipped extracting year {year} (found in checkpoints).")
+                print(f"Skipped extracting month {month} (found in checkpoints).")
             else:
-                print(f"Finished extracting year: {year}")
+                print(f"Finished extracting month: {month}")
 
     print("\nExtraction complete! Assembling stations and calculating Thermodynamics...")
     
     for stn in stn_names:
-        # --- NEW: Create State Subfolder ---
         state_abbr = stn_to_state[stn]
         state_dir = os.path.join(OUTPUT_DIR, state_abbr)
         os.makedirs(state_dir, exist_ok=True)
         
-        # Route output file into the new state subfolder
         out_file = os.path.join(state_dir, f"{stn}_NLDAS_Subset.nc")
         
         if os.path.exists(out_file):
-            print(f"Final NetCDF for {stn} already exists in {state_abbr} folder. Skipping.")
+            print(f"Final NetCDF for {stn} already exists. Skipping.")
             continue
             
         stn_pickles = glob.glob(os.path.join(INTERMEDIATE_DIR, str(stn), "*.pkl"))
@@ -691,7 +981,7 @@ if __name__ == '__main__':
         for v in VARS_TO_EXTRACT.keys():
             arr = np.concatenate(stn_vars[v], axis=0)[sort_idx]
             if v == 'Rainf':
-                arr = arr * 3600
+                arr = arr * 3600 # Convert to mm/hr
             ds_vars[v] = (['time', 'lat', 'lon'], arr)
             
         ds = xr.Dataset(
@@ -704,21 +994,61 @@ if __name__ == '__main__':
             attrs={'Datacenter_USAF': stn, 'State': state_abbr, 'Description': '15x15km NLDAS-3 Subset'}
         )
 
-        print(f"Calculating Wet Bulb and Enthalpy for {stn} in {state_abbr}...")
-        tair_c = (ds['Tair'].values - 273.15) * units.degC
-        psurf_pa = ds['PSurf'].values * units.Pa
-        qair = ds['Qair'].values 
+        print(f"Calculating Thermodynamics for {stn} in {state_abbr}...")
         
-        rh = mpcalc.relative_humidity_from_specific_humidity(psurf_pa, tair_c, qair)
-        dewpoint = mpcalc.dewpoint_from_relative_humidity(tair_c, rh)
+        # -----------------------------------------------------
+        # Vectorized NumPy Thermodynamics (Tetens formulation)
+        # -----------------------------------------------------
+        T_K = ds['Tair'].values
+        T_C = T_K - 273.15
+        P_Pa = ds['PSurf'].values
+        P_hPa = P_Pa / 100.0
+        q = ds['Qair'].values 
         
-        wet_bulb = mpcalc.wet_bulb_temperature(psurf_pa, tair_c, dewpoint).m
-        ds['Wet_Bulb_C'] = (['time', 'lat', 'lon'], wet_bulb)
+        # 1. Actual Vapor Pressure (e) in hPa
+        e_hPa = (q * P_hPa) / (0.622 + 0.378 * q)
         
-        enthalpy = mpcalc.moist_static_energy(psurf_pa, tair_c, dewpoint).m / 1000
-        ds['Enthalpy_kJ_kg'] = (['time', 'lat', 'lon'], enthalpy)
+        # 2. Dewpoint via inverted Tetens
+        # Clip strictly > 0 to prevent log(0) warnings for corrupted cells
+        e_safe = np.clip(e_hPa, 0.0001, None)
+        log_e = np.log(e_safe / 6.112)
+        dewpoint_C = (243.5 * log_e) / (17.67 - log_e)
+        
+        # 3. Wet-Bulb Temperature (Vectorized Numerical Bisection)
+        # Solving psychrometric equation: e_s(T_w) - A*P*(T_C - T_w) - e = 0
+        T_w_low = np.copy(dewpoint_C)
+        T_w_high = np.copy(T_C)
+        
+        for _ in range(15): # 15 iterations gives roughly 0.01 C precision
+            T_w_mid = (T_w_low + T_w_high) / 2.0
+            
+            # e_s over liquid water
+            e_s_mid = 6.112 * np.exp((17.67 * T_w_mid) / (T_w_mid + 243.5))
+            
+            # Psychrometric function value (A approx 0.00066)
+            f_mid = e_s_mid - 0.00066 * P_hPa * (T_C - T_w_mid) - e_hPa
+            
+            # Update bounds
+            T_w_high = np.where(f_mid > 0, T_w_mid, T_w_high)
+            T_w_low  = np.where(f_mid <= 0, T_w_mid, T_w_low)
+            
+        wet_bulb_C = (T_w_low + T_w_high) / 2.0
+        
+        # 4. Moist Static Energy (kJ/kg)
+        r = q / (1.0 - q)
+        mse_kJ = (1004.0 * T_K + 2500000.0 * r) / 1000.0
+        
+        # Bind variables
+        ds['Dewpoint_C'] = (['time', 'lat', 'lon'], dewpoint_C.astype(np.float32))
+        ds['Wet_Bulb_C'] = (['time', 'lat', 'lon'], wet_bulb_C.astype(np.float32))
+        ds['Enthalpy_kJ_kg'] = (['time', 'lat', 'lon'], mse_kJ.astype(np.float32))
 
-        ds.to_netcdf(out_file)
+        # -----------------------------------------------------
+        # Atomic NetCDF Write
+        # -----------------------------------------------------
+        tmp_out_file = out_file + ".tmp"
+        ds.to_netcdf(tmp_out_file)
+        os.replace(tmp_out_file, out_file)
         print(f"Saved {out_file}")
 
     print("All tasks complete!")
