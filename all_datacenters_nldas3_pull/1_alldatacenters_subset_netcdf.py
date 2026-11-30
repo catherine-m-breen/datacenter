@@ -806,9 +806,9 @@ df_meta = pd.DataFrame({
     'lon': df_dc['lon']
 })
 
-if TEST_MODE:
-    print("\n!!! TEST MODE ACTIVE: Limiting to 4 datacenters !!!\n")
-    df_meta = df_meta.head(4)
+# if TEST_MODE:
+#     print("\n!!! TEST MODE ACTIVE: Limiting to 4 datacenters !!!\n")
+#     df_meta = df_meta.head(4)
 
 stn_names = df_meta['Station'].values
 stn_to_state = dict(zip(df_meta['Station'], df_meta['State']))
@@ -833,11 +833,11 @@ for f in nldas_files:
     except Exception:
         continue
 
-if TEST_MODE and files_by_month:
-    print("\n!!! TEST MODE ACTIVE: Limiting to 1 month of data !!!\n")
-    # Grab just the very first month available
-    first_month = sorted(list(files_by_month.keys()))[0]
-    files_by_month = {first_month: files_by_month[first_month]}
+# if TEST_MODE and files_by_month:
+#     print("\n!!! TEST MODE ACTIVE: Limiting to 1 month of data !!!\n")
+#     # Grab just the very first month available
+#     first_month = sorted(list(files_by_month.keys()))[0]
+#     files_by_month = {first_month: files_by_month[first_month]}
 
 # ==========================================
 # 3. PRE-COMPUTE 15x15 KM BOUNDING BOX INDICES
