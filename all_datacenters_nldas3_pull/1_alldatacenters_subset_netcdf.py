@@ -764,7 +764,8 @@ DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_da
 OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/nldas_datacenter_subsets'
 
 # To run ALL states later, just change this to an empty list: TARGET_STATES = []
-TARGET_STATES = ['TX', 'IL', 'OH', 'VA', 'IA', 'NC', 'NM', 'NE']
+TARGET_STATES = ['VA'] #'TX', 'IL', 'OH', 'IA', 'NC', 'NM', 'NE'
+TARGET_OPERATOR = ['Meta']
 
 # Checkpoint directory (updated to monthly)
 INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, 'intermediate_monthly_checkpoints')
@@ -794,16 +795,20 @@ df_dc = pd.read_csv(DATACENTER_CSV)
 if TARGET_STATES:
     df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
 
+if TARGET_OPERATOR:
+    df_dc = df_dc[df_dc['operator'].isin(TARGET_OPERATOR)].copy()
+
 df_meta = pd.DataFrame({
     'Station': df_dc['id'].astype(str),
     'State': df_dc['state_abb'],
+    'Operator': df_dc['operator'],
     'lat': df_dc['lat'],
     'lon': df_dc['lon']
 })
 
 if TEST_MODE:
-    print("\n!!! TEST MODE ACTIVE: Limiting to 20 datacenters !!!\n")
-    df_meta = df_meta.head(20)
+    print("\n!!! TEST MODE ACTIVE: Limiting to 4 datacenters !!!\n")
+    df_meta = df_meta.head(4)
 
 stn_names = df_meta['Station'].values
 stn_to_state = dict(zip(df_meta['Station'], df_meta['State']))
