@@ -32,6 +32,9 @@ TX_NLDAS_PATH = '/discover/nobackup/cmbreen/datacenters/texas_pure_hourly/tx_Pur
 VA_BOUNDS = {'lat_min': 38.70, 'lat_max': 39.15, 'lon_min': -77.70, 'lon_max': -77.25}
 TX_BOUNDS = {'lat_min': 32.3, 'lat_max': 33.3, 'lon_min': -97.5, 'lon_max': -96.5}
 
+# Checkpoint Output Paths
+VA_CHECKPOINT_PATH = 'va_datacenters_processed.csv'
+TX_CHECKPOINT_PATH = 'tx_datacenters_processed.csv'
 
 # ==========================================
 # 1. EXPOSURE CALCULATION (ALL 3 METRICS)
@@ -266,38 +269,77 @@ def plot_exposure_map(va_df, tx_df, metric_col, cbar_label, out_pdf):
 # ==========================================
 # 4. MAIN EXECUTION SCRIPT
 # ==========================================
-if __name__ == '__main__':
-    print(f"Loading real datacenter data from: {CSV_PATH}")
-    dc_df = pd.read_csv(CSV_PATH)
+# if __name__ == '__main__':
+#     print(f"Loading real datacenter data from: {CSV_PATH}")
+#     dc_df = pd.read_csv(CSV_PATH)
 
-    # Standardize column names
-    cols_lower = {c: c.lower() for c in dc_df.columns}
-    dc_df.rename(columns=cols_lower, inplace=True)
-    if 'latitude' in dc_df.columns:
-        dc_df.rename(columns={'latitude': 'lat', 'longitude': 'lon'}, inplace=True)
+#     # Standardize column names
+#     cols_lower = {c: c.lower() for c in dc_df.columns}
+#     dc_df.rename(columns=cols_lower, inplace=True)
+#     if 'latitude' in dc_df.columns:
+#         dc_df.rename(columns={'latitude': 'lat', 'longitude': 'lon'}, inplace=True)
 
-    # Filter to specific boxes
-    va_data = dc_df[
-        (dc_df['lat'] >= VA_BOUNDS['lat_min']) & (dc_df['lat'] <= VA_BOUNDS['lat_max']) & 
-        (dc_df['lon'] >= VA_BOUNDS['lon_min']) & (dc_df['lon'] <= VA_BOUNDS['lon_max'])
-    ].copy()
+#     # Filter to specific boxes
+#     va_data = dc_df[
+#         (dc_df['lat'] >= VA_BOUNDS['lat_min']) & (dc_df['lat'] <= VA_BOUNDS['lat_max']) & 
+#         (dc_df['lon'] >= VA_BOUNDS['lon_min']) & (dc_df['lon'] <= VA_BOUNDS['lon_max'])
+#     ].copy()
 
-    tx_data = dc_df[
-        (dc_df['lat'] >= TX_BOUNDS['lat_min']) & (dc_df['lat'] <= TX_BOUNDS['lat_max']) & 
-        (dc_df['lon'] >= TX_BOUNDS['lon_min']) & (dc_df['lon'] <= TX_BOUNDS['lon_max'])
-    ].copy()
+#     tx_data = dc_df[
+#         (dc_df['lat'] >= TX_BOUNDS['lat_min']) & (dc_df['lat'] <= TX_BOUNDS['lat_max']) & 
+#         (dc_df['lon'] >= TX_BOUNDS['lon_min']) & (dc_df['lon'] <= TX_BOUNDS['lon_max'])
+#     ].copy()
 
-    print(f"Found {len(va_data)} datacenters in Northern Virginia.")
-    print(f"Found {len(tx_data)} datacenters in Texas.")
+#     print(f"Found {len(va_data)} datacenters in Northern Virginia.")
+#     print(f"Found {len(tx_data)} datacenters in Texas.")
 
-    # Process Historical Exposures for all 3 metrics
-    print("\n--- Processing Virginia Historical Data ---")
-    va_data = get_historical_exposures(VA_NLDAS_PATH, va_data)
+#     # Process Historical Exposures for all 3 metrics
+#     print("\n--- Processing Virginia Historical Data ---")
+#     va_data = get_historical_exposures(VA_NLDAS_PATH, va_data)
     
-    print("\n--- Processing Texas Historical Data ---")
-    tx_data = get_historical_exposures(TX_NLDAS_PATH, tx_data)
+#     print("\n--- Processing Texas Historical Data ---")
+#     tx_data = get_historical_exposures(TX_NLDAS_PATH, tx_data)
 
-    # Define the 3 maps we want to make
+#     # Define the 3 maps we want to make
+#     metrics_to_plot = [
+#         {
+#             'col': 'Exposure_WetBulb',
+#             'label': "Historical Thermal Exposure\n(99.6th Percentile Wet-Bulb Temp °C)",
+#             'out': 'Facility_Thermal_Exposure_WetBulb.pdf'
+#         },
+#         {
+#             'col': 'Exposure_DryBulb',
+#             'label': "Historical Thermal Exposure\n(99.6th Percentile Dry-Bulb Temp °C)",
+#             'out': 'Facility_Thermal_Exposure_DryBulb.pdf'
+#         },
+#         {
+#             'col': 'Exposure_Enthalpy',
+#             'label': "Historical Thermal Exposure\n(99.6th Percentile Enthalpy kJ/kg)",
+#             'out': 'Facility_Thermal_Exposure_Enthalpy.pdf'
+#         }
+#     ]
+
+#     # Generate all 3 Maps
+#     for m in metrics_to_plot:
+#         plot_exposure_map(
+#             va_df=va_data, 
+#             tx_df=tx_data, 
+#             metric_col=m['col'], 
+#             cbar_label=m['label'], 
+#             out_pdf=m['out']
+#         )
+    
+#     print("\nAll processing and plotting completed successfully!")
+
+'''
+adding intermediate checkpointing
+'''
+
+# ==========================================
+# 4. MAIN EXECUTION SCRIPT
+# ==========================================
+if __name__ == '__main__':
+    # Define the 3 maps we want to make (Moved up for clarity)
     metrics_to_plot = [
         {
             'col': 'Exposure_WetBulb',
@@ -316,7 +358,59 @@ if __name__ == '__main__':
         }
     ]
 
-    # Generate all 3 Maps
+    # --- VIRGINIA PROCESSING / CHECKPOINTING ---
+    if os.path.exists(VA_CHECKPOINT_PATH):
+        print(f"\n[CHECKPOINT FOUND] Loading processed Virginia data from {VA_CHECKPOINT_PATH}...")
+        va_data = pd.read_csv(VA_CHECKPOINT_PATH)
+    else:
+        print(f"\nLoading real datacenter data from: {CSV_PATH}")
+        dc_df = pd.read_csv(CSV_PATH)
+        # Standardize column names
+        cols_lower = {c: c.lower() for c in dc_df.columns}
+        dc_df.rename(columns=cols_lower, inplace=True)
+        if 'latitude' in dc_df.columns:
+            dc_df.rename(columns={'latitude': 'lat', 'longitude': 'lon'}, inplace=True)
+
+        va_data = dc_df[
+            (dc_df['lat'] >= VA_BOUNDS['lat_min']) & (dc_df['lat'] <= VA_BOUNDS['lat_max']) & 
+            (dc_df['lon'] >= VA_BOUNDS['lon_min']) & (dc_df['lon'] <= VA_BOUNDS['lon_max'])
+        ].copy()
+        
+        print(f"Found {len(va_data)} datacenters in Northern Virginia.")
+        print("\n--- Processing Virginia Historical Data ---")
+        va_data = get_historical_exposures(VA_NLDAS_PATH, va_data)
+        
+        # SAVE CHECKPOINT
+        va_data.to_csv(VA_CHECKPOINT_PATH, index=False)
+        print(f"Saved Virginia checkpoint to {VA_CHECKPOINT_PATH}")
+
+    # --- TEXAS PROCESSING / CHECKPOINTING ---
+    if os.path.exists(TX_CHECKPOINT_PATH):
+        print(f"\n[CHECKPOINT FOUND] Loading processed Texas data from {TX_CHECKPOINT_PATH}...")
+        tx_data = pd.read_csv(TX_CHECKPOINT_PATH)
+    else:
+        # Re-read raw data if it wasn't loaded in the VA step
+        if 'dc_df' not in locals():
+            dc_df = pd.read_csv(CSV_PATH)
+            cols_lower = {c: c.lower() for c in dc_df.columns}
+            dc_df.rename(columns=cols_lower, inplace=True)
+            if 'latitude' in dc_df.columns:
+                dc_df.rename(columns={'latitude': 'lat', 'longitude': 'lon'}, inplace=True)
+
+        tx_data = dc_df[
+            (dc_df['lat'] >= TX_BOUNDS['lat_min']) & (dc_df['lat'] <= TX_BOUNDS['lat_max']) & 
+            (dc_df['lon'] >= TX_BOUNDS['lon_min']) & (dc_df['lon'] <= TX_BOUNDS['lon_max'])
+        ].copy()
+
+        print(f"Found {len(tx_data)} datacenters in Texas.")
+        print("\n--- Processing Texas Historical Data ---")
+        tx_data = get_historical_exposures(TX_NLDAS_PATH, tx_data)
+        
+        # SAVE CHECKPOINT
+        tx_data.to_csv(TX_CHECKPOINT_PATH, index=False)
+        print(f"Saved Texas checkpoint to {TX_CHECKPOINT_PATH}")
+
+    # --- GENERATE MAPS ---
     for m in metrics_to_plot:
         plot_exposure_map(
             va_df=va_data, 
