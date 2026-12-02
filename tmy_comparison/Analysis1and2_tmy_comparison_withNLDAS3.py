@@ -291,7 +291,7 @@ if __name__ == '__main__':
             sns.scatterplot(data=df_high, x='nldas_val', y='tmy_val', hue='Percentile', style='state', 
                             palette={k: pct_colors[k] for k in ['98.0th', '99.0th', '99.6th']}, s=600, alpha=0.85, ax=ax1_high)
 
-            ax1_high.set_title(f"Analysis 1: Threshold Comparison (HIGH Percentiles)\nVariable: {var_name}", fontweight='bold', pad=25)
+            ax1_high.set_title(f"Threshold Comparison (HIGH Percentiles)\nVariable: {var_name}", fontweight='bold', pad=25)
             ax1_high.set_xlabel(f"Actual NLDAS-3 Threshold ({var_unit})", fontweight='bold', labelpad=15, fontsize=26)
             ax1_high.set_ylabel(f"Expected TMY Threshold ({var_unit})", fontweight='bold', labelpad=15, fontsize=26)
             ax1_high.legend(loc='center left', bbox_to_anchor=(1.02, 0.5), markerscale=1.0, frameon=True, shadow=True)
