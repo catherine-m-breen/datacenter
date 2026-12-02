@@ -270,13 +270,14 @@ if __name__ == '__main__':
             sns.scatterplot(data=df_low, x='nldas_val', y='tmy_val', hue='Percentile', style='state', 
                             palette={k: pct_colors[k] for k in ['0.4th', '1.0th', '2.0th']}, s=600, alpha=0.85, ax=ax1_low)
 
-            ax1_low.set_title(f"Analysis 1: Threshold Comparison (LOW Percentiles)\nVariable: {var_name}", fontweight='bold', pad=25)
+            ax1_low.set_title(f"Threshold Comparison (LOW Percentiles)\nVariable: {var_name}", fontweight='bold', pad=25)
             ax1_low.set_xlabel(f"Actual NLDAS-3 Threshold ({var_unit})", fontweight='bold', labelpad=15, fontsize=26)
             ax1_low.set_ylabel(f"Expected TMY Threshold ({var_unit})", fontweight='bold', labelpad=15, fontsize=26)
             ax1_low.legend(loc='center left', bbox_to_anchor=(1.02, 0.5), markerscale=1.0, frameon=True, shadow=True)
             ax1_low.tick_params(axis='both', labelsize=26)
             plt.tight_layout()
             pdf1.savefig(fig1_low)
+            fig1_low.savefig(f"scatter_low_{var_name}.png", dpi=600, bbox_inches='tight')
             plt.close(fig1_low)
 
             # -- Plot 1B: HIGH PERCENTILES --
@@ -297,6 +298,7 @@ if __name__ == '__main__':
             ax1_high.tick_params(axis='both', labelsize=26)
             plt.tight_layout()
             pdf1.savefig(fig1_high)
+            fig1_high.savefig(f"scatter_high_{var_name}.png", dpi=600, bbox_inches='tight')
             plt.close(fig1_high)
 
             # =========================================================

@@ -46,3 +46,9 @@ scp -r cmbreen@discover.nccs.nasa.gov:/discover/nobackup/cmbreen/datacenters/out
 scp -r cmbreen@discover.nccs.nasa.gov:/discover/nobackup/cmbreen/datacenters/datacenter/tmy_comparison_TX_VA /Users/cmbreen/Library/CloudStorage/OneDrive-NASA/oasis_datacenter/nldas_uscrn_tmy_bias_analysis
 
 scp -r cmbreen@discover.nccs.nasa.gov:/discover/nobackup/cmbreen/datacenters/datacenter/tmy_comparison_TX_VA /Users/cmbreen/Library/CloudStorage/OneDrive-NASA/oasis_datacenter/nldas_uscrn_tmy_bias_analysis
+
+scp -r cmbreen@discover.nccs.nasa.gov:/discover/nobackup/cmbreen/datacenters/facility_exposure /Users/cmbreen/Library/CloudStorage/OneDrive-NASA/oasis_datacenter/facility_exposure_analysis
+
+nldas_break_investigation
+
+scp -r cmbreen@discover.nccs.nasa.gov:/discover/nobackup/cmbreen/datacenters/facility_exposure /Users/cmbreen/Library/CloudStorage/OneDrive-NASA/oasis_datacenter/facility_exposure_analysis

@@ -2012,6 +2012,7 @@ def get_ashrae_bounds(t_min, t_max, rh_min, rh_max, dp_min, dp_max):
     vp_sat_grid = calc_sat_vapor_pressure(t_grid)
     return t_grid, np.maximum(rh_min, (calc_sat_vapor_pressure(dp_min)/vp_sat_grid)*100), np.minimum(rh_max, (calc_sat_vapor_pressure(dp_max)/vp_sat_grid)*100)
 
+## max enthalpy ## 
 def get_max_enthalpy(t_max, dp_max):
     vp = calc_sat_vapor_pressure(dp_max)
     w = 0.622 * vp / (101325 - vp)
