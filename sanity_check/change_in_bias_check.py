@@ -1,4 +1,6 @@
-%matplotlib inline
+'''
+should make a nice little dot plot
+'''
 import os
 import glob
 import json
