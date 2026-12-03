@@ -20,7 +20,7 @@ warnings.filterwarnings('ignore')
 # CONFIGURATION
 # ==========================================
 JSON_DATA_DIR = './nldas_station_reports_sequential/yearly_checkpoints_ALL'
-STATION_DIR = '/discover/nobackup/datacenters/uscrn_independent_data'
+STATION_DIR = '/discover/nobackup/cmbreen/datacenters/uscrn_independent_data'
 OUTPUT_DIR = './nldas_break_investigation'
 
 TARGET_STATES = ['TX', 'VA']
@@ -145,6 +145,114 @@ def process_station_rmse(worker_payload):
             
     return results
 
+# # ==========================================
+# # MAIN EXECUTION
+# # ==========================================
+# if __name__ == '__main__':
+#     print(f"Loading JSON datasets from {JSON_DATA_DIR}...")
+    
+#     all_nldas_data = {}
+#     json_files = glob.glob(os.path.join(JSON_DATA_DIR, '*_extracted.json'))
+    
+#     for jf_path in json_files:
+#         with open(jf_path, 'r') as jf:
+#             year_data = json.load(jf)
+#             for stn, stn_data in year_data.items():
+#                 state = stn.split('_')[0]
+#                 if state in TARGET_STATES:  
+#                     if stn not in all_nldas_data:
+#                         all_nldas_data[stn] = {}
+#                     all_nldas_data[stn].update(stn_data)
+
+#     print(f"Loaded {len(all_nldas_data)} target stations. Initiating Parallel Processing...")
+
+#     station_payloads = []
+#     for stn_name in all_nldas_data.keys():
+#         if 'combined' in stn_name.lower() or 'all_' in stn_name.lower():
+#             continue
+            
+#         stn_file = os.path.join(STATION_DIR, f"{stn_name}.csv")
+#         if os.path.exists(stn_file):
+#             station_payloads.append((stn_name, stn_file, all_nldas_data[stn_name]))
+
+#     all_data = []
+#     max_cores = min(multiprocessing.cpu_count(), len(station_payloads), 32)
+    
+#     with ProcessPoolExecutor(max_workers=max_cores) as executor:
+#         futures = [executor.submit(process_station_rmse, payload) for payload in station_payloads]
+#         for i, future in enumerate(as_completed(futures)):
+#             result_list = future.result()
+#             all_data.extend(result_list)
+#             print(f"Processed {i+1}/{len(station_payloads)}", end='\r')
+
+#     print("\n\nGenerating RMSE Plot...")
+    
+#     df_all = pd.DataFrame(all_data)
+    
+#     if df_all.empty:
+#         print("No valid data found to plot!")
+#     else:
+#         # ==========================================
+#         # PREPARE X-AXIS MAPPING
+#         # ==========================================
+#         all_stations = sorted(list(df_all['Station'].unique()))
+#         station_to_x = {stn: i for i, stn in enumerate(all_stations)}
+#         df_all['x_coord'] = df_all['Station'].map(station_to_x)
+        
+#         # Split data for styling
+#         df_kept = df_all[~df_all['Is_Dropped']]
+#         df_dropped = df_all[df_all['Is_Dropped']]
+
+#         # Define color scale limits for RMSE
+#         # Generally, an RMSE of 20+ for RH is quite poor.
+#         VMAX_RMSE = 20.0 
+
+#         plt.figure(figsize=(16, 8))
+
+#         # 1. Plot KEPT years (Thin gray outline)
+#         if not df_kept.empty:
+#             sc = plt.scatter(
+#                 df_kept['x_coord'], df_kept['Year'], 
+#                 c=df_kept['RH_RMSE'], cmap='Reds',      
+#                 s=100, edgecolor='gray', linewidth=0.5,
+#                 alpha=0.9, vmin=0, vmax=VMAX_RMSE 
+#             )
+            
+#         # 2. Plot DROPPED years (Thick black outline, slightly larger)
+#         if not df_dropped.empty:
+#             sc_drop = plt.scatter(
+#                 df_dropped['x_coord'], df_dropped['Year'], 
+#                 c=df_dropped['RH_RMSE'], cmap='Reds',      
+#                 s=150, edgecolor='black', linewidth=3, # THICK OUTLINE
+#                 alpha=1.0, vmin=0, vmax=VMAX_RMSE 
+#             )
+
+#         # Add colorbar
+#         plt.colorbar(sc, label='Avg Relative Humidity RMSE (%)')
+
+#         plt.title('Texas & Virginia: Relative Humidity RMSE by Year (NLDAS3 vs Obs)\nThick Black Outline = Year Failed QAQC Drop Criteria', fontsize=16, fontweight='bold')
+#         plt.xlabel('Datacenter / Station', fontsize=14)
+#         plt.ylabel('Year', fontsize=14)
+
+#         # Format Axes
+#         plt.xticks(ticks=range(len(all_stations)), labels=all_stations, rotation=45, ha='right', fontsize=10)
+#         plt.xlim(-1, len(all_stations))
+#         plt.yticks(np.arange(START_YEAR, END_YEAR + 1, 1))
+#         plt.ylim(START_YEAR - 0.5, END_YEAR + 0.5)
+
+#         # Gridlines
+#         plt.grid(axis='y', linestyle='-', alpha=0.3)
+#         plt.grid(axis='x', linestyle='--', alpha=0.1)
+
+#         plt.tight_layout()
+#         #
+#         #plt.show()
+#         os.makedirs(OUTPUT_DIR, exist_ok=True)
+#         plot_path = os.path.join(OUTPUT_DIR, "TX_VA_Yearly_Bias_Scatter.png")
+#         plt.savefig(plot_path, dpi=300, bbox_inches='tight')
+#         print(f"Saved Plot to: {plot_path}")
+
+
 # ==========================================
 # MAIN EXECUTION
 # ==========================================
@@ -171,12 +279,25 @@ if __name__ == '__main__':
         if 'combined' in stn_name.lower() or 'all_' in stn_name.lower():
             continue
             
-        stn_file = os.path.join(STATION_DIR, f"{stn_name}.csv")
-        if os.path.exists(stn_file):
+        # FIXED: Using glob to handle the "_USCRN_hourly.csv" suffix
+        search_pattern = os.path.join(STATION_DIR, f"{stn_name}*.csv")
+        matching_files = glob.glob(search_pattern)
+        
+        if matching_files:
+            stn_file = matching_files[0]
             station_payloads.append((stn_name, stn_file, all_nldas_data[stn_name]))
+        else:
+            print(f"WARNING: Could not find CSV matching: {search_pattern}")
+
+    # FIXED: Added safety check
+    if len(station_payloads) == 0:
+        print(f"\nCRITICAL: No station CSV files found in {STATION_DIR}!")
+        print("Exiting to prevent crash...")
+        exit()
 
     all_data = []
-    max_cores = min(multiprocessing.cpu_count(), len(station_payloads), 32)
+    # FIXED: Added max(1, ...) to prevent max_workers=0 error
+    max_cores = max(1, min(multiprocessing.cpu_count(), len(station_payloads), 32))
     
     with ProcessPoolExecutor(max_workers=max_cores) as executor:
         futures = [executor.submit(process_station_rmse, payload) for payload in station_payloads]
@@ -204,10 +325,11 @@ if __name__ == '__main__':
         df_dropped = df_all[df_all['Is_Dropped']]
 
         # Define color scale limits for RMSE
-        # Generally, an RMSE of 20+ for RH is quite poor.
         VMAX_RMSE = 20.0 
 
         plt.figure(figsize=(16, 8))
+
+        sc = None  # Setup a placeholder for colorbar safety
 
         # 1. Plot KEPT years (Thin gray outline)
         if not df_kept.empty:
@@ -226,9 +348,13 @@ if __name__ == '__main__':
                 s=150, edgecolor='black', linewidth=3, # THICK OUTLINE
                 alpha=1.0, vmin=0, vmax=VMAX_RMSE 
             )
+            # If df_kept was empty, we need to use sc_drop for the colorbar
+            if sc is None:
+                sc = sc_drop
 
         # Add colorbar
-        plt.colorbar(sc, label='Avg Relative Humidity RMSE (%)')
+        if sc is not None:
+            plt.colorbar(sc, label='Avg Relative Humidity RMSE (%)')
 
         plt.title('Texas & Virginia: Relative Humidity RMSE by Year (NLDAS3 vs Obs)\nThick Black Outline = Year Failed QAQC Drop Criteria', fontsize=16, fontweight='bold')
         plt.xlabel('Datacenter / Station', fontsize=14)
@@ -245,9 +371,17 @@ if __name__ == '__main__':
         plt.grid(axis='x', linestyle='--', alpha=0.1)
 
         plt.tight_layout()
-        #
-        #plt.show()
+        
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         plot_path = os.path.join(OUTPUT_DIR, "TX_VA_Yearly_Bias_Scatter.png")
         plt.savefig(plot_path, dpi=300, bbox_inches='tight')
         print(f"Saved Plot to: {plot_path}")
+
+
+
+
+
+
+
+
+
