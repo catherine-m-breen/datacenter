@@ -20,7 +20,8 @@ warnings.filterwarnings('ignore')
 # CONFIGURATION
 # ==========================================
 JSON_DATA_DIR = './nldas_station_reports_sequential/yearly_checkpoints_ALL'
-STATION_DIR = '/discover/nobackup/cmbreen/datacenters/uscrn_independent_data'
+STATION_DIR = '/discover/nobackup/datacenters/uscrn_independent_data'
+OUTPUT_DIR = './nldas_break_investigation'
 
 TARGET_STATES = ['TX', 'VA']
 START_YEAR = 2002
@@ -244,4 +245,9 @@ if __name__ == '__main__':
         plt.grid(axis='x', linestyle='--', alpha=0.1)
 
         plt.tight_layout()
-        plt.show()
+        #
+        #plt.show()
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        plot_path = os.path.join(OUTPUT_DIR, "TX_VA_Yearly_Bias_Scatter.png")
+        plt.savefig(plot_path, dpi=300, bbox_inches='tight')
+        print(f"Saved Plot to: {plot_path}")
