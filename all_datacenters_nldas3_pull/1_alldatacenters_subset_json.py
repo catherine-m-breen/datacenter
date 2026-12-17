@@ -433,6 +433,227 @@ okay we switched to years not datacenters
 
 '''
 
+# import os
+# import glob
+# import json
+# import numpy as np
+# import pandas as pd
+# import xarray as xr
+# import netCDF4 as nc
+# import warnings
+# from concurrent.futures import ProcessPoolExecutor, as_completed
+# import multiprocessing
+# from collections import defaultdict
+
+# warnings.filterwarnings('ignore')
+
+# # ==========================================
+# # CONFIGURATION
+# # ==========================================
+# NLDAS_DIR = '/discover/nobackup/projects/eis_nldas3/DATA/forcing/hourly'
+# DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_data_center_atlas_v2026.02.09.csv'
+# OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/JSON_VERSION'
+# CHK_DIR = os.path.join(OUTPUT_DIR, '.checkpoints') 
+
+# TARGET_STATES = ['IA']  # Set to [] to run all states
+# TEST_YEAR = '2023'      # Set to None to run all available years
+
+# # ==========================================
+# # PARALLEL WORKER FUNCTION (Executes per YEAR)
+# # ==========================================
+# def process_year(worker_payload):
+#     year, files, dc_info_list, chk_dir = worker_payload
+    
+#     # 1. Quick check if this year is already processed for all datacenters
+#     all_done = True
+#     for dc in dc_info_list:
+#         if not os.path.exists(os.path.join(chk_dir, dc['state'], dc['id'], f"{year}.json")):
+#             all_done = False
+#             break
+            
+#     if all_done:
+#         return year, True, len(files)
+        
+#     # 2. Initialize the nested dictionary
+#     # format: year_data[dc_id][yyyymm][yyyymmdd] = {'tair': [], ...}
+#     year_data = {dc['id']: {} for dc in dc_info_list}
+#     processed_count = 0
+    
+#     # 3. Read through the year's files sequentially (very fast when local)
+#     for f in files:
+#         basename = os.path.basename(f)
+#         try:
+#             date_str = basename.split('.')[1][1:] # e.g., '20230101'
+#             ym_str = date_str[:6]                 # e.g., '202301'
+            
+#             with nc.Dataset(f, 'r') as root:
+#                 # Load fully into memory for speed
+#                 t_grid = root.variables['Tair'][:].squeeze()
+#                 q_grid = root.variables['Qair'][:].squeeze()
+#                 p_grid = root.variables['PSurf'][:].squeeze()
+#                 r_grid = root.variables['Rainf'][:].squeeze()
+#                 wn_grid = root.variables['Wind_N'][:].squeeze()
+#                 we_grid = root.variables['Wind_E'][:].squeeze()
+                
+#                 for dc in dc_info_list:
+#                     dc_id = dc['id']
+#                     y, x = dc['y'], dc['x']
+                    
+#                     if ym_str not in year_data[dc_id]:
+#                         year_data[dc_id][ym_str] = {}
+#                     if date_str not in year_data[dc_id][ym_str]:
+#                         year_data[dc_id][ym_str][date_str] = {
+#                             'tair': [], 'qair': [], 'psurf': [],
+#                             'rainf': [], 'wind_n': [], 'wind_e': []
+#                         }
+                        
+#                     year_data[dc_id][ym_str][date_str]['tair'].append(float(t_grid[y, x]))
+#                     year_data[dc_id][ym_str][date_str]['qair'].append(float(q_grid[y, x]))
+#                     year_data[dc_id][ym_str][date_str]['psurf'].append(float(p_grid[y, x]))
+#                     year_data[dc_id][ym_str][date_str]['rainf'].append(float(r_grid[y, x]))
+#                     year_data[dc_id][ym_str][date_str]['wind_n'].append(float(wn_grid[y, x]))
+#                     year_data[dc_id][ym_str][date_str]['wind_e'].append(float(we_grid[y, x]))
+                    
+#             processed_count += 1
+#             processed_count += 1
+#             if processed_count % 1000 == 0:
+#                 print(f"  [Year {year} Worker] Read {processed_count} files...", flush=True)
+#         except Exception:
+#             # Skip corrupted hours silently
+#             continue
+            
+#     # 4. Save yearly checkpoints per datacenter
+#     for dc in dc_info_list:
+#         dc_id = dc['id']
+#         if year_data[dc_id]:  
+#             chk_path = os.path.join(chk_dir, dc['state'], dc_id, f"{year}.json")
+#             tmp_out = chk_path + ".tmp"
+#             with open(tmp_out, 'w') as jf:
+#                 json.dump(year_data[dc_id], jf)
+#             os.replace(tmp_out, chk_path)
+            
+#     return year, False, processed_count
+
+# # ==========================================
+# # MAIN EXECUTION THREAD
+# # ==========================================
+# if __name__ == '__main__':
+#     print("="*60)
+#     print("🚀 NLDAS-3 DATACENTER POINT EXTRACTION")
+#     print("="*60)
+    
+#     # 1. Gather Coordinates
+#     print("1. Gathering datacenter coordinates from IM3 Atlas...")
+#     df_dc = pd.read_csv(DATACENTER_CSV)
+
+#     if TARGET_STATES:
+#         df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
+
+#     # 2. Find Files (Grouped by Year now)
+#     print("2. Locating NLDAS-3 forcing files...")
+#     nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
+    
+#     files_by_year = defaultdict(list)
+#     for f in nldas_files:
+#         try:
+#             year = os.path.basename(f).split('.')[1][1:5]
+#             if TEST_YEAR and year != TEST_YEAR:
+#                 continue
+#             files_by_year[year].append(f)
+#         except Exception:
+#             continue
+
+#     print(f"   -> Found data for {len(files_by_year)} target year(s).")
+
+#     # 3. Pre-Compute Grid Indices safely before spawning workers
+#     print("3. Pre-computing spatial grid coordinates (Nearest Neighbor)...")
+#     dc_info_list = []
+    
+#     with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
+#         lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
+#         lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
+#         grid_lats = ds_ref[lat_var].values
+#         grid_lons = ds_ref[lon_var].values
+
+#     for _, row in df_dc.iterrows():
+#         dc_id = str(row['id'])
+#         state = row['state_abb']
+#         y_idx = int(np.abs(grid_lats - row['lat']).argmin())
+#         x_idx = int(np.abs(grid_lons - row['lon']).argmin())
+        
+#         # Package into a lightweight dictionary for the workers
+#         dc_info_list.append({'id': dc_id, 'state': state, 'y': y_idx, 'x': x_idx})
+        
+#         # Create directories
+#         os.makedirs(os.path.join(OUTPUT_DIR, state), exist_ok=True)
+#         os.makedirs(os.path.join(CHK_DIR, state, dc_id), exist_ok=True)
+
+#     print(f"   -> Successfully mapped {len(dc_info_list)} datacenters.")
+
+#     # 4. Generate Work Payloads
+#     payloads = []
+#     for year, files in files_by_year.items():
+#         payloads.append((year, files, dc_info_list, CHK_DIR))
+
+#     # Safely limit cores (just like your USCRN script) to prevent filesystem overload
+#     slurm_cpus = int(os.environ.get('SLURM_CPUS_PER_TASK', multiprocessing.cpu_count()))
+#     max_cores = min(slurm_cpus, len(payloads), 32)
+    
+#     print(f"\n*** Starting Parallel Processing on {max_cores} Cores ***")
+    
+#     # 5. ProcessPoolExecutor (Safe from HDF5 Deadlocks)
+#     with ProcessPoolExecutor(max_workers=max_cores) as executor:
+#         futures = [executor.submit(process_year, p) for p in payloads]
+        
+#         for i, future in enumerate(as_completed(futures)):
+#             year_done, was_skipped, f_count = future.result()
+#             status = "Skipped (Existing)" if was_skipped else f"Extracted {f_count} files"
+            
+#             # This prints over the same line repeatedly so it looks like your USCRN output
+#             print(f"Processed Year {i+1}/{len(payloads)}: [ {year_done} ] - {status}".ljust(60), end='\r')
+
+#     # 6. Final Assembly
+#     print("\n\n🧩 Parallel extraction complete! Assembling 'allyears' JSON files...")
+    
+#     for dc in dc_info_list:
+#         dc_id = dc['id']
+#         state = dc['state']
+        
+#         final_file_path = os.path.join(OUTPUT_DIR, state, f"{dc_id}_allyears.json")
+#         chk_files = sorted(glob.glob(os.path.join(CHK_DIR, state, dc_id, "*.json")))
+        
+#         if not chk_files:
+#             continue
+            
+#         all_years_data = {dc_id: {}}
+#         for cf in chk_files:
+#             with open(cf, 'r') as f:
+#                 # Update merges all the different year-months together seamlessly
+#                 all_years_data[dc_id].update(json.load(f))
+                
+#         with open(final_file_path, 'w') as f:
+#             json.dump(all_years_data, f)
+
+#     print(f"\n✅ All tasks complete! Master JSONs are saved in `{OUTPUT_DIR}`")
+#     print("="*60)
+
+'''
+
+try it again 
+
+
+
+'''
+
+'''
+NLDAS-3 Datacenter Point Extraction (Direct to JSON)
+
+- Architecture strictly matches the successful USCRN script (multiprocessing.Pool)
+- Checkpoints progress every 50 files to a _partial.json
+- Target Variables: Tair, Qair, PSurf, Rainf, Wind_N, Wind_E
+- Final Merge: Organizes into JSON_VERSION / State / {DatacenterID}_allyears.json
+'''
+
 import os
 import glob
 import json
@@ -441,8 +662,7 @@ import pandas as pd
 import xarray as xr
 import netCDF4 as nc
 import warnings
-from concurrent.futures import ProcessPoolExecutor, as_completed
-import multiprocessing
+from multiprocessing import Pool, cpu_count
 from collections import defaultdict
 
 warnings.filterwarnings('ignore')
@@ -453,41 +673,121 @@ warnings.filterwarnings('ignore')
 NLDAS_DIR = '/discover/nobackup/projects/eis_nldas3/DATA/forcing/hourly'
 DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_data_center_atlas_v2026.02.09.csv'
 OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/JSON_VERSION'
-CHK_DIR = os.path.join(OUTPUT_DIR, '.checkpoints') 
+INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, '.yearly_checkpoints')
 
-TARGET_STATES = ['IA']  # Set to [] to run all states
-TEST_YEAR = '2023'      # Set to None to run all available years
+# --- TEST SETTINGS ---
+TARGET_STATES = ['IA']  # Set to [] to run ALL states
+TEST_YEAR = '2023'      # Set to None to run ALL years
+
+os.makedirs(INTERMEDIATE_DIR, exist_ok=True)
+
+slurm_cpus = os.environ.get('SLURM_CPUS_PER_TASK')
+if slurm_cpus:
+    NUM_WORKERS = int(slurm_cpus)
+else:
+    NUM_WORKERS = max(1, cpu_count() - 2)
 
 # ==========================================
-# PARALLEL WORKER FUNCTION (Executes per YEAR)
+# 1. GATHER DATACENTER COORDINATES
 # ==========================================
-def process_year(worker_payload):
-    year, files, dc_info_list, chk_dir = worker_payload
+print("Gathering datacenter coordinates from IM3 Atlas...")
+df_dc = pd.read_csv(DATACENTER_CSV)
+
+if TARGET_STATES:
+    df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
+
+dc_ids = df_dc['id'].astype(str).tolist()
+dc_states = df_dc['state_abb'].tolist()
+dc_lats = df_dc['lat'].tolist()
+dc_lons = df_dc['lon'].tolist()
+
+print(f"Found {len(dc_ids)} valid datacenters to process.")
+
+for state in set(dc_states):
+    os.makedirs(os.path.join(OUTPUT_DIR, state), exist_ok=True)
+
+# ==========================================
+# 2. FIND & BATCH NLDAS FILES BY YEAR
+# ==========================================
+nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
+print(f"Found {len(nldas_files)} total NLDAS files.")
+
+print("Batching files by year...")
+files_by_year = defaultdict(list)
+for f in nldas_files:
+    try:
+        year = os.path.basename(f).split('.')[1][1:5]
+        if TEST_YEAR and year != TEST_YEAR:
+            continue
+        files_by_year[year].append(f)
+    except IndexError:
+        continue
+
+# ==========================================
+# 3. PRE-COMPUTE GRID INDICES
+# ==========================================
+print("Pre-computing nearest grid indices...")
+with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
+    lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
+    lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
+    grid_lats = ds_ref[lat_var].values
+    grid_lons = ds_ref[lon_var].values
+
+lat_idxs = [int(np.abs(grid_lats - stn_lat).argmin()) for stn_lat in dc_lats]
+lon_idxs = [int(np.abs(grid_lons - stn_lon).argmin()) for stn_lon in dc_lons]
+
+# ==========================================
+# 4. RESUME LOGIC & PAYLOAD CREATION
+# ==========================================
+tasks = []
+for year, files in files_by_year.items():
+    year_output_file = os.path.join(INTERMEDIATE_DIR, f"{year}_extracted.json")
     
-    # 1. Quick check if this year is already processed for all datacenters
-    all_done = True
-    for dc in dc_info_list:
-        if not os.path.exists(os.path.join(chk_dir, dc['state'], dc['id'], f"{year}.json")):
-            all_done = False
-            break
-            
-    if all_done:
-        return year, True, len(files)
-        
-    # 2. Initialize the nested dictionary
-    # format: year_data[dc_id][yyyymm][yyyymmdd] = {'tair': [], ...}
-    year_data = {dc['id']: {} for dc in dc_info_list}
-    processed_count = 0
+    if os.path.exists(year_output_file):
+        print(f"  [SKIP] Year {year} is already 100% processed. Skipping.")
+    else:
+        # Pack everything safely for the workers
+        tasks.append((year, files, year_output_file, dc_ids, lat_idxs, lon_idxs))
+
+print(f"\n{len(tasks)} years queued for processing out of {len(files_by_year)} total target years.")
+
+# ==========================================
+# 5. THE BULLETPROOF YEARLY WORKER FUNCTION
+# ==========================================
+def process_single_year(batch_data):
+    year, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_idxs = batch_data
+    total_files = len(files)
     
-    # 3. Read through the year's files sequentially (very fast when local)
-    for f in files:
-        basename = os.path.basename(f)
+    partial_path = out_path.replace('_extracted.json', '_partial.json')
+    year_results = {dc: {} for dc in wrk_dc_ids}
+    processed_files = set()
+    
+    # --- RESUME LOGIC (Just like USCRN) ---
+    if os.path.exists(partial_path):
+        print(f"  -> Worker RESUMING Year {year} from partial checkpoint...", flush=True)
         try:
-            date_str = basename.split('.')[1][1:] # e.g., '20230101'
-            ym_str = date_str[:6]                 # e.g., '202301'
+            with open(partial_path, 'r') as jf:
+                saved_state = json.load(jf)
+                year_results = saved_state['data']
+                processed_files = set(saved_state['processed_files'])
+        except json.JSONDecodeError:
+            print(f"  -> Warning: Corrupt partial file for {year}, starting fresh.", flush=True)
+    else:
+        print(f"  -> Worker started on Year {year} ({total_files} files)...", flush=True)
+        
+    error_count = 0
+    
+    for i, f in enumerate(files):
+        if f in processed_files:
+            continue
+            
+        try:
+            basename = os.path.basename(f)
+            date_str = basename.split('.')[1][1:]  # e.g., 20230101
+            yearmonth = date_str[:6]               # e.g., 202301 
+            day = date_str   
             
             with nc.Dataset(f, 'r') as root:
-                # Load fully into memory for speed
                 t_grid = root.variables['Tair'][:].squeeze()
                 q_grid = root.variables['Qair'][:].squeeze()
                 p_grid = root.variables['PSurf'][:].squeeze()
@@ -495,144 +795,82 @@ def process_year(worker_payload):
                 wn_grid = root.variables['Wind_N'][:].squeeze()
                 we_grid = root.variables['Wind_E'][:].squeeze()
                 
-                for dc in dc_info_list:
-                    dc_id = dc['id']
-                    y, x = dc['y'], dc['x']
-                    
-                    if ym_str not in year_data[dc_id]:
-                        year_data[dc_id][ym_str] = {}
-                    if date_str not in year_data[dc_id][ym_str]:
-                        year_data[dc_id][ym_str][date_str] = {
+                for dc_name, y_idx, x_idx in zip(wrk_dc_ids, wrk_lat_idxs, wrk_lon_idxs):
+                    if yearmonth not in year_results[dc_name]:
+                        year_results[dc_name][yearmonth] = {}
+                        
+                    if day not in year_results[dc_name][yearmonth]:
+                        year_results[dc_name][yearmonth][day] = {
                             'tair': [], 'qair': [], 'psurf': [],
                             'rainf': [], 'wind_n': [], 'wind_e': []
                         }
-                        
-                    year_data[dc_id][ym_str][date_str]['tair'].append(float(t_grid[y, x]))
-                    year_data[dc_id][ym_str][date_str]['qair'].append(float(q_grid[y, x]))
-                    year_data[dc_id][ym_str][date_str]['psurf'].append(float(p_grid[y, x]))
-                    year_data[dc_id][ym_str][date_str]['rainf'].append(float(r_grid[y, x]))
-                    year_data[dc_id][ym_str][date_str]['wind_n'].append(float(wn_grid[y, x]))
-                    year_data[dc_id][ym_str][date_str]['wind_e'].append(float(we_grid[y, x]))
                     
-            processed_count += 1
-            processed_count += 1
-            if processed_count % 1000 == 0:
-                print(f"  [Year {year} Worker] Read {processed_count} files...", flush=True)
+                    year_results[dc_name][yearmonth][day]['tair'].append(float(t_grid[y_idx, x_idx]))
+                    year_results[dc_name][yearmonth][day]['qair'].append(float(q_grid[y_idx, x_idx]))
+                    year_results[dc_name][yearmonth][day]['psurf'].append(float(p_grid[y_idx, x_idx]))
+                    year_results[dc_name][yearmonth][day]['rainf'].append(float(r_grid[y_idx, x_idx]))
+                    year_results[dc_name][yearmonth][day]['wind_n'].append(float(wn_grid[y_idx, x_idx]))
+                    year_results[dc_name][yearmonth][day]['wind_e'].append(float(we_grid[y_idx, x_idx]))
+            
+            processed_files.add(f)
+                    
         except Exception:
-            # Skip corrupted hours silently
-            continue
+            error_count += 1
             
-    # 4. Save yearly checkpoints per datacenter
-    for dc in dc_info_list:
-        dc_id = dc['id']
-        if year_data[dc_id]:  
-            chk_path = os.path.join(chk_dir, dc['state'], dc_id, f"{year}.json")
-            tmp_out = chk_path + ".tmp"
-            with open(tmp_out, 'w') as jf:
-                json.dump(year_data[dc_id], jf)
-            os.replace(tmp_out, chk_path)
+        # --- SAVE PARTIAL CHECKPOINT EVERY 50 FILES ---
+        if (i + 1) % 50 == 0:
+            temp_partial = partial_path + ".tmp"
+            with open(temp_partial, 'w') as jf:
+                # We save the data AND the list of processed files so we can resume flawlessly
+                json.dump({'data': year_results, 'processed_files': list(processed_files)}, jf)
+            os.rename(temp_partial, partial_path)
+            print(f"     Year {year} progress: {i + 1}/{total_files} files processed & checkpointed.", flush=True)
             
-    return year, False, processed_count
+    # --- END OF YEAR: Save final and cleanup ---
+    temp_path = out_path + ".tmp"
+    with open(temp_path, 'w') as jf:
+        json.dump(year_results, jf)
+    os.rename(temp_path, out_path) 
+    
+    if os.path.exists(partial_path):
+        os.remove(partial_path)
+        
+    print(f"  <- Worker FINISHED and SAVED Year {year}. (Errors: {error_count})", flush=True)
+    return year
 
 # ==========================================
-# MAIN EXECUTION THREAD
+# 6. EXECUTE PARALLEL BATCHES
 # ==========================================
 if __name__ == '__main__':
-    print("="*60)
-    print("🚀 NLDAS-3 DATACENTER POINT EXTRACTION")
-    print("="*60)
+    if len(tasks) > 0:
+        print(f"\n🚀 Starting Batched PARALLEL extraction on {NUM_WORKERS} cores...")
+        with Pool(processes=NUM_WORKERS) as pool:
+            for completed_year in pool.imap_unordered(process_single_year, tasks):
+                pass 
+
+    # ==========================================
+    # 7. FINAL MERGE (Specific for Datacenters)
+    # ==========================================
+    print("\n🧩 Merging all completed years into final Datacenter JSONs...")
     
-    # 1. Gather Coordinates
-    print("1. Gathering datacenter coordinates from IM3 Atlas...")
-    df_dc = pd.read_csv(DATACENTER_CSV)
-
-    if TARGET_STATES:
-        df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
-
-    # 2. Find Files (Grouped by Year now)
-    print("2. Locating NLDAS-3 forcing files...")
-    nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
+    master_data = {dc: {} for dc in dc_ids}
+    completed_files = glob.glob(os.path.join(INTERMEDIATE_DIR, '*_extracted.json'))
     
-    files_by_year = defaultdict(list)
-    for f in nldas_files:
-        try:
-            year = os.path.basename(f).split('.')[1][1:5]
-            if TEST_YEAR and year != TEST_YEAR:
-                continue
-            files_by_year[year].append(f)
-        except Exception:
-            continue
+    for c_file in completed_files:
+        with open(c_file, 'r') as jf:
+            year_data = json.load(jf)
+            for dc in dc_ids:
+                if dc in year_data:
+                    master_data[dc].update(year_data[dc])
 
-    print(f"   -> Found data for {len(files_by_year)} target year(s).")
-
-    # 3. Pre-Compute Grid Indices safely before spawning workers
-    print("3. Pre-computing spatial grid coordinates (Nearest Neighbor)...")
-    dc_info_list = []
-    
-    with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
-        lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
-        lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
-        grid_lats = ds_ref[lat_var].values
-        grid_lons = ds_ref[lon_var].values
-
-    for _, row in df_dc.iterrows():
-        dc_id = str(row['id'])
-        state = row['state_abb']
-        y_idx = int(np.abs(grid_lats - row['lat']).argmin())
-        x_idx = int(np.abs(grid_lons - row['lon']).argmin())
+    # Save them exactly where you requested: JSON_VERSION > State > DatacenterID_allyears.json
+    for dc, state in zip(dc_ids, dc_states):
+        final_file = os.path.join(OUTPUT_DIR, state, f"{dc}_allyears.json")
         
-        # Package into a lightweight dictionary for the workers
-        dc_info_list.append({'id': dc_id, 'state': state, 'y': y_idx, 'x': x_idx})
+        # Wrap it up so it matches the USCRN dictionary style perfectly
+        wrapped_data = {dc: master_data[dc]}
         
-        # Create directories
-        os.makedirs(os.path.join(OUTPUT_DIR, state), exist_ok=True)
-        os.makedirs(os.path.join(CHK_DIR, state, dc_id), exist_ok=True)
+        with open(final_file, 'w') as jf:
+            json.dump(wrapped_data, jf)
 
-    print(f"   -> Successfully mapped {len(dc_info_list)} datacenters.")
-
-    # 4. Generate Work Payloads
-    payloads = []
-    for year, files in files_by_year.items():
-        payloads.append((year, files, dc_info_list, CHK_DIR))
-
-    # Safely limit cores (just like your USCRN script) to prevent filesystem overload
-    slurm_cpus = int(os.environ.get('SLURM_CPUS_PER_TASK', multiprocessing.cpu_count()))
-    max_cores = min(slurm_cpus, len(payloads), 32)
-    
-    print(f"\n*** Starting Parallel Processing on {max_cores} Cores ***")
-    
-    # 5. ProcessPoolExecutor (Safe from HDF5 Deadlocks)
-    with ProcessPoolExecutor(max_workers=max_cores) as executor:
-        futures = [executor.submit(process_year, p) for p in payloads]
-        
-        for i, future in enumerate(as_completed(futures)):
-            year_done, was_skipped, f_count = future.result()
-            status = "Skipped (Existing)" if was_skipped else f"Extracted {f_count} files"
-            
-            # This prints over the same line repeatedly so it looks like your USCRN output
-            print(f"Processed Year {i+1}/{len(payloads)}: [ {year_done} ] - {status}".ljust(60), end='\r')
-
-    # 6. Final Assembly
-    print("\n\n🧩 Parallel extraction complete! Assembling 'allyears' JSON files...")
-    
-    for dc in dc_info_list:
-        dc_id = dc['id']
-        state = dc['state']
-        
-        final_file_path = os.path.join(OUTPUT_DIR, state, f"{dc_id}_allyears.json")
-        chk_files = sorted(glob.glob(os.path.join(CHK_DIR, state, dc_id, "*.json")))
-        
-        if not chk_files:
-            continue
-            
-        all_years_data = {dc_id: {}}
-        for cf in chk_files:
-            with open(cf, 'r') as f:
-                # Update merges all the different year-months together seamlessly
-                all_years_data[dc_id].update(json.load(f))
-                
-        with open(final_file_path, 'w') as f:
-            json.dump(all_years_data, f)
-
-    print(f"\n✅ All tasks complete! Master JSONs are saved in `{OUTPUT_DIR}`")
-    print("="*60)
+    print(f"\n✅ Extraction and Merge complete! All files saved in {OUTPUT_DIR}")
