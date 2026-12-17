@@ -264,7 +264,7 @@ DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_da
 OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/JSON_VERSION'
 CHK_DIR = os.path.join(OUTPUT_DIR, '.checkpoints') 
 
-TARGET_STATES = ['VA'] 
+TARGET_STATES = ['IA'] 
 TEST_YEAR = '2023' 
 
 slurm_cpus = os.environ.get('SLURM_CPUS_PER_TASK')
