@@ -515,6 +515,9 @@ def process_year(worker_payload):
                     year_data[dc_id][ym_str][date_str]['wind_e'].append(float(we_grid[y, x]))
                     
             processed_count += 1
+            processed_count += 1
+            if processed_count % 1000 == 0:
+                print(f"  [Year {year} Worker] Read {processed_count} files...", flush=True)
         except Exception:
             # Skip corrupted hours silently
             continue
