@@ -783,8 +783,8 @@ VARS_TO_EXTRACT = {
     'Wind_E': 'Wind_E' # m/s
 }
 
-import IPython
-IPython.embed()
+# import IPython
+# IPython.embed()
 slurm_cpus = os.environ.get('SLURM_NTASKS') ##
 NUM_WORKERS = int(slurm_cpus) if slurm_cpus else max(1, cpu_count() - 2) ## currently pri
 
