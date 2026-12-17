@@ -764,8 +764,8 @@ DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_da
 OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/nldas_datacenter_subsets'
 
 # To run ALL states later, just change this to an empty list: TARGET_STATES = []
-TARGET_STATES = ['VA'] #'TX', 'IL', 'OH', 'IA', 'NC', 'NM', 'NE'
-TARGET_OPERATOR = ['Meta']
+TARGET_STATES = [] #'TX', 'IL', 'OH', 'IA', 'NC', 'NM', 'NE'
+TARGET_OPERATOR = [] #['Meta']
 
 # Checkpoint directory (updated to monthly)
 INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, 'intermediate_monthly_checkpoints')
