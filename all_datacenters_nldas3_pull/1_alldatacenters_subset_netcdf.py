@@ -783,8 +783,10 @@ VARS_TO_EXTRACT = {
     'Wind_E': 'Wind_E' # m/s
 }
 
-slurm_cpus = os.environ.get('SLURM_CPUS_PER_TASK')
-NUM_WORKERS = int(slurm_cpus) if slurm_cpus else max(1, cpu_count() - 2)
+import IPython
+IPython.embed()
+slurm_cpus = os.environ.get('SLURM_NTASKS') ##
+NUM_WORKERS = int(slurm_cpus) if slurm_cpus else max(1, cpu_count() - 2) ## currently pri
 
 # ==========================================
 # 1. GATHER DATACENTER COORDINATES
@@ -935,7 +937,7 @@ def process_single_month(batch_data):
 # 5. EXECUTE BATCHES & ASSEMBLE NetCDF
 # ==========================================
 if __name__ == '__main__':
-    print(f"\nStarting extraction on {NUM_WORKERS} cores...")
+    print(f"\nStarting extraction on {NUM_WORKERS} workers...")
     
     tasks = list(files_by_month.items())
     
