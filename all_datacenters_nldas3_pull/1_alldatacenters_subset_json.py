@@ -1,0 +1,236 @@
+'''
+
+We are going to mimic the format for the USCRN pulls; aka using JSON format, 
+because that did seem to work okay and the 15 x 15 km is not working (we will still let that run just to see) 
+
+'''
+
+'''
+NLDAS-3 Nearest-Point Extraction (Direct to JSON)
+
+- Finds the nearest lat/lon point for each Datacenter ID
+- Batches by month and workers write directly to JSON files to prevent IPC freezing
+- Generates JSONs structured for easy parsing:
+  { datacenter_id : { YYYYMM : { YYYYMMDD : { 'tair': [], 'qair': [], 'psurf': [] } } } }
+'''
+'''
+NLDAS-3 Nearest-Point Extraction (Direct to JSON)
+
+- Organizes outputs cleanly into: JSON_VERSION / State / Datacenter_ID / {YYYYMM}_extracted.json
+- Finds the nearest lat/lon point for each Datacenter ID
+- Batches by month to minimize NetCDF reads
+- JSONs structured for easy parsing downstream (identical to USCRN flow)
+'''
+'''
+NLDAS-3 Nearest-Point Extraction (Direct to JSON)
+
+- Target Variables: Tair, Qair, PSurf, Rainf, Wind_N, Wind_E
+- Organizes cleanly into: JSON_VERSION / State / {DatacenterID}_allyears.json
+- Batches by month in parallel to avoid freezing, then auto-assembles at the end.
+- Set up for a 1-year Virginia test.
+'''
+
+import os
+import glob
+import json
+import numpy as np
+import pandas as pd
+import xarray as xr
+import netCDF4 as nc
+import warnings
+from multiprocessing import Pool, cpu_count
+from collections import defaultdict
+
+warnings.filterwarnings('ignore')
+
+# ==========================================
+# CONFIGURATION
+# ==========================================
+NLDAS_DIR = '/discover/nobackup/projects/eis_nldas3/DATA/forcing/hourly'
+DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_data_center_atlas_v2026.02.09.csv'
+OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/JSON_VERSION'
+CHK_DIR = os.path.join(OUTPUT_DIR, '.checkpoints') # Hidden folder for intermediate monthly files
+
+# --- TEST MODE SETTINGS ---
+# Set TARGET_STATES = [] to run all states
+TARGET_STATES = ['VA'] 
+# Set TEST_YEAR = None to run all years
+TEST_YEAR = '2023' 
+
+slurm_cpus = os.environ.get('SLURM_CPUS_PER_TASK')
+NUM_WORKERS = int(slurm_cpus) if slurm_cpus else max(1, cpu_count() - 2)
+
+# ==========================================
+# 1. GATHER DATACENTER COORDINATES & FOLDERS
+# ==========================================
+print(f"Gathering datacenter coordinates from IM3 Atlas...")
+df_dc = pd.read_csv(DATACENTER_CSV)
+
+if TARGET_STATES:
+    df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
+
+df_meta = pd.DataFrame({
+    'Datacenter_ID': df_dc['id'].astype(str),
+    'State': df_dc['state_abb'],
+    'lat': df_dc['lat'],
+    'lon': df_dc['lon']
+})
+
+dc_ids = df_meta['Datacenter_ID'].values
+dc_to_state = dict(zip(df_meta['Datacenter_ID'], df_meta['State']))
+
+print(f"Total datacenters found for processing: {len(df_meta)}")
+
+# Create the necessary directories
+for dc in dc_ids:
+    state = dc_to_state[dc]
+    os.makedirs(os.path.join(OUTPUT_DIR, state), exist_ok=True)
+    os.makedirs(os.path.join(CHK_DIR, state, dc), exist_ok=True)
+
+# ==========================================
+# 2. FIND & BATCH NLDAS FILES 
+# ==========================================
+nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
+print(f"Found {len(nldas_files)} total NLDAS files on disk.")
+
+files_by_month = defaultdict(list)
+for f in nldas_files:
+    try:
+        year_month = os.path.basename(f).split('.')[1][1:7]
+        # If testing a specific year, skip the others
+        if TEST_YEAR and not year_month.startswith(TEST_YEAR):
+            continue
+        files_by_month[year_month].append(f)
+    except Exception:
+        continue
+
+print(f"Months queued for processing: {list(files_by_month.keys())}")
+
+# ==========================================
+# 3. PRE-COMPUTE NEAREST NEIGHBOR INDICES
+# ==========================================
+print("Pre-computing nearest neighbor grid indices for each datacenter...")
+dc_indices = {}
+
+with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
+    lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
+    lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
+    grid_lats = ds_ref[lat_var].values
+    grid_lons = ds_ref[lon_var].values
+
+for _, row in df_meta.iterrows():
+    dc = row['Datacenter_ID']
+    y_idx = int(np.abs(grid_lats - row['lat']).argmin())
+    x_idx = int(np.abs(grid_lons - row['lon']).argmin())
+    dc_indices[dc] = {'y': y_idx, 'x': x_idx}
+
+# ==========================================
+# 4. MONTHLY WORKER FUNCTION 
+# ==========================================
+def process_single_month(batch_data):
+    month, files = batch_data
+    
+    # Quick Checkpoint Check
+    all_done = True
+    for dc in dc_ids:
+        state = dc_to_state[dc]
+        if not os.path.exists(os.path.join(CHK_DIR, state, dc, f"{month}.json")):
+            all_done = False
+            break
+            
+    if all_done:
+        return month, True 
+    
+    # Structure: month_data[dc][month][date_str] = {'tair': [], ...}
+    month_data = {dc: {month: {}} for dc in dc_ids}
+
+    # Extract Data
+    for f in files:
+        basename = os.path.basename(f)
+        try:
+            date_str = basename.split('.')[1][1:] # e.g., '20230101'
+            
+            with nc.Dataset(f, 'r') as root:
+                # Load fully into memory for speed
+                t_grid = root.variables['Tair'][:].squeeze()
+                q_grid = root.variables['Qair'][:].squeeze()
+                p_grid = root.variables['PSurf'][:].squeeze()
+                r_grid = root.variables['Rainf'][:].squeeze()
+                wn_grid = root.variables['Wind_N'][:].squeeze()
+                we_grid = root.variables['Wind_E'][:].squeeze()
+                
+                for dc in dc_ids:
+                    idx = dc_indices[dc]
+                    y, x = idx['y'], idx['x']
+                    
+                    if date_str not in month_data[dc][month]:
+                        month_data[dc][month][date_str] = {
+                            'tair': [], 'qair': [], 'psurf': [],
+                            'rainf': [], 'wind_n': [], 'wind_e': []
+                        }
+                        
+                    month_data[dc][month][date_str]['tair'].append(float(t_grid[y, x]))
+                    month_data[dc][month][date_str]['qair'].append(float(q_grid[y, x]))
+                    month_data[dc][month][date_str]['psurf'].append(float(p_grid[y, x]))
+                    month_data[dc][month][date_str]['rainf'].append(float(r_grid[y, x]))
+                    month_data[dc][month][date_str]['wind_n'].append(float(wn_grid[y, x]))
+                    month_data[dc][month][date_str]['wind_e'].append(float(we_grid[y, x]))
+                    
+        except Exception:
+            continue
+            
+    # Write Checkpoints (1 per DC per month)
+    for dc in dc_ids:
+        if month_data[dc][month]:  
+            state = dc_to_state[dc]
+            chk_path = os.path.join(CHK_DIR, state, dc, f"{month}.json")
+            
+            tmp_out = chk_path + ".tmp"
+            with open(tmp_out, 'w') as jf:
+                # Notice we just save the month dict directly here for easier merging later
+                json.dump(month_data[dc], jf) 
+            os.replace(tmp_out, chk_path)
+        
+    return month, False
+
+# ==========================================
+# 5. EXECUTE & ASSEMBLE
+# ==========================================
+if __name__ == '__main__':
+    print(f"\n🚀 Starting extraction on {NUM_WORKERS} cores...")
+    
+    tasks = list(files_by_month.items())
+    
+    with Pool(processes=NUM_WORKERS) as pool:
+        for month, from_checkpoint in pool.imap_unordered(process_single_month, tasks):
+            if from_checkpoint:
+                print(f"  - Skipped month {month} (found in checkpoints).")
+            else:
+                print(f"  - Finished extracting month: {month}")
+
+    print("\n🧩 Parallel extraction complete! Assembling 'allyears' JSON files...")
+    
+    for dc in dc_ids:
+        state = dc_to_state[dc]
+        final_file_path = os.path.join(OUTPUT_DIR, state, f"{dc}_allyears.json")
+        
+        # Grab all the monthly checkpoints we just made for this datacenter
+        chk_files = sorted(glob.glob(os.path.join(CHK_DIR, state, dc, "*.json")))
+        
+        if not chk_files:
+            continue
+            
+        # Combine them all into one master dictionary
+        all_years_data = {dc: {}}
+        for cf in chk_files:
+            with open(cf, 'r') as f:
+                month_dict = json.load(f)
+                all_years_data[dc].update(month_dict)
+                
+        # Save the final file!
+        with open(final_file_path, 'w') as f:
+            json.dump(all_years_data, f)
+            
+        print(f"  -> Saved {final_file_path}")
+
+    print(f"\n✅ All tasks complete! Final JSONs are ready in `{OUTPUT_DIR}`.")
