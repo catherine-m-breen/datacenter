@@ -1148,8 +1148,8 @@ OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/JSON_VERSION'
 INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, '.monthly_checkpoints')
 
 # --- TEST SETTINGS ---
-TARGET_STATES = ['IA']       # Set to [] to run ALL states
-TEST_DAY = '20230101'        # e.g. '20230101' for 1 day. Set to None for the FULL run.
+TARGET_STATES = []       # Set to [] to run ALL states
+TEST_DAY = None #'20230101'        # e.g. '20230101' for 1 day. Set to None for the FULL run.
 
 os.makedirs(INTERMEDIATE_DIR, exist_ok=True)
 
