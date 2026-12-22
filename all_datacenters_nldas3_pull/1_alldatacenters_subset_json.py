@@ -1126,6 +1126,243 @@ NLDAS-3 Datacenter Point Extraction (1-DAY TEST MODE)
 - Final Merge: Organizes into JSON_VERSION / State / {DatacenterID}_allyears.json
 '''
 
+# import os
+# import glob
+# import json
+# import numpy as np
+# import pandas as pd
+# import xarray as xr
+# import netCDF4 as nc
+# import warnings
+# from multiprocessing import Pool, cpu_count
+# from collections import defaultdict
+
+# warnings.filterwarnings('ignore')
+
+# # ==========================================
+# # CONFIGURATION
+# # ==========================================
+# NLDAS_DIR = '/discover/nobackup/projects/eis_nldas3/DATA/forcing/hourly'
+# DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_data_center_atlas_v2026.02.09.csv'
+# OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/JSON_VERSION'
+# INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, '.monthly_checkpoints')
+
+# # --- TEST SETTINGS ---
+# TARGET_STATES = []       # Set to [] to run ALL states
+# TEST_DAY = None #'20230101'        # e.g. '20230101' for 1 day. Set to None for the FULL run.
+
+# os.makedirs(INTERMEDIATE_DIR, exist_ok=True)
+
+# slurm_cpus = os.environ.get('SLURM_CPUS_PER_TASK')
+# if slurm_cpus:
+#     NUM_WORKERS = int(slurm_cpus)
+# else:
+#     NUM_WORKERS = max(1, cpu_count() - 2)
+
+# # ==========================================
+# # 1. GATHER DATACENTER COORDINATES
+# # ==========================================
+# print("Gathering datacenter coordinates from IM3 Atlas...")
+# df_dc = pd.read_csv(DATACENTER_CSV)
+
+# if TARGET_STATES:
+#     df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
+
+# dc_ids = df_dc['id'].astype(str).tolist()
+# dc_states = df_dc['state_abb'].tolist()
+# dc_lats = df_dc['lat'].tolist()
+# dc_lons = df_dc['lon'].tolist()
+
+# print(f"Found {len(dc_ids)} valid datacenters to process.")
+
+# for state in set(dc_states):
+#     os.makedirs(os.path.join(OUTPUT_DIR, state), exist_ok=True)
+
+# # ==========================================
+# # 2. FIND & BATCH NLDAS FILES BY MONTH
+# # ==========================================
+# nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
+# print(f"Found {len(nldas_files)} total NLDAS files.")
+
+# print("Batching files...")
+# files_by_month = defaultdict(list)
+# for f in nldas_files:
+#     try:
+#         basename = os.path.basename(f)
+#         day_str = basename.split('.')[1][1:] # e.g., '20230101'
+        
+#         # Filter for the specific test day if provided
+#         if TEST_DAY and day_str != TEST_DAY:
+#             continue
+            
+#         yearmonth = day_str[:6] # e.g., '202301'
+#         files_by_month[yearmonth].append(f)
+#     except IndexError:
+#         continue
+
+# # ==========================================
+# # 3. PRE-COMPUTE GRID INDICES
+# # ==========================================
+# print("Pre-computing nearest grid indices...")
+# with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
+#     lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
+#     lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
+#     grid_lats = ds_ref[lat_var].values
+#     grid_lons = ds_ref[lon_var].values
+
+# lat_idxs = np.array([int(np.abs(grid_lats - stn_lat).argmin()) for stn_lat in dc_lats])
+# lon_idxs = np.array([int(np.abs(grid_lons - stn_lon).argmin()) for stn_lon in dc_lons])
+
+# # ==========================================
+# # 4. RESUME LOGIC & PAYLOAD CREATION
+# # ==========================================
+# tasks = []
+# for ym, files in files_by_month.items():
+#     month_output_file = os.path.join(INTERMEDIATE_DIR, f"{ym}_extracted.json")
+    
+#     if os.path.exists(month_output_file):
+#         print(f"  [SKIP] Month {ym} is already 100% processed. Skipping.")
+#     else:
+#         # Pack everything safely for the workers
+#         tasks.append((ym, files, month_output_file, dc_ids, lat_idxs, lon_idxs))
+
+# print(f"\n{len(tasks)} tasks queued for processing on {NUM_WORKERS} cores.")
+
+# # ==========================================
+# # 5. THE BULLETPROOF MONTHLY WORKER FUNCTION
+# # ==========================================
+# def process_single_month(batch_data):
+#     ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_idxs = batch_data
+#     total_files = len(files)
+    
+#     partial_path = out_path.replace('_extracted.json', '_partial.json')
+#     month_results = {dc: {ym: {}} for dc in wrk_dc_ids}
+#     processed_files = set()
+    
+#     # --- RESUME LOGIC ---
+#     if os.path.exists(partial_path):
+#         try:
+#             with open(partial_path, 'r') as jf:
+#                 saved_state = json.load(jf)
+#                 month_results = saved_state['data']
+#                 processed_files = set(saved_state['processed_files'])
+#         except json.JSONDecodeError:
+#             pass # Start fresh if corrupt
+            
+#     error_count = 0
+    
+#     for i, f in enumerate(files):
+#         if f in processed_files:
+#             continue
+            
+#         try:
+#             basename = os.path.basename(f)
+#             day = basename.split('.')[1][1:] # e.g., 20230101
+            
+#             with nc.Dataset(f, 'r') as root:
+#                 # Load whole grids
+#                 t_grid = root.variables['Tair'][:].squeeze()
+#                 q_grid = root.variables['Qair'][:].squeeze()
+#                 p_grid = root.variables['PSurf'][:].squeeze()
+#                 r_grid = root.variables['Rainf'][:].squeeze()
+#                 wn_grid = root.variables['Wind_N'][:].squeeze()
+#                 we_grid = root.variables['Wind_E'][:].squeeze()
+                
+#                 # Numpy Advanced Indexing (Grabs all datacenters instantly in 1 step!)
+#                 t_vals = t_grid[wrk_lat_idxs, wrk_lon_idxs]
+#                 q_vals = q_grid[wrk_lat_idxs, wrk_lon_idxs]
+#                 p_vals = p_grid[wrk_lat_idxs, wrk_lon_idxs]
+#                 r_vals = r_grid[wrk_lat_idxs, wrk_lon_idxs]
+#                 wn_vals = wn_grid[wrk_lat_idxs, wrk_lon_idxs]
+#                 we_vals = we_grid[wrk_lat_idxs, wrk_lon_idxs]
+                
+#                 # Assign the values rapidly in python memory
+#                 for idx, dc_name in enumerate(wrk_dc_ids):
+#                     if day not in month_results[dc_name][ym]:
+#                         month_results[dc_name][ym][day] = {
+#                             'tair': [], 'qair': [], 'psurf': [],
+#                             'rainf': [], 'wind_n': [], 'wind_e': []
+#                         }
+                    
+#                     month_results[dc_name][ym][day]['tair'].append(float(t_vals[idx]))
+#                     month_results[dc_name][ym][day]['qair'].append(float(q_vals[idx]))
+#                     month_results[dc_name][ym][day]['psurf'].append(float(p_vals[idx]))
+#                     month_results[dc_name][ym][day]['rainf'].append(float(r_vals[idx]))
+#                     month_results[dc_name][ym][day]['wind_n'].append(float(wn_vals[idx]))
+#                     month_results[dc_name][ym][day]['wind_e'].append(float(we_vals[idx]))
+            
+#             processed_files.add(f)
+                    
+#         except Exception:
+#             error_count += 1
+            
+#         # --- SAVE PARTIAL CHECKPOINT EVERY 100 FILES ---
+#         if (i + 1) % 100 == 0:
+#             temp_partial = partial_path + ".tmp"
+#             with open(temp_partial, 'w') as jf:
+#                 json.dump({'data': month_results, 'processed_files': list(processed_files)}, jf)
+#             os.rename(temp_partial, partial_path)
+            
+#     # --- END OF MONTH: Save final and cleanup ---
+#     temp_path = out_path + ".tmp"
+#     with open(temp_path, 'w') as jf:
+#         json.dump(month_results, jf)
+#     os.rename(temp_path, out_path) 
+    
+#     if os.path.exists(partial_path):
+#         os.remove(partial_path)
+        
+#     print(f"  <- Finished batch {ym} ({total_files} files). (Errors: {error_count})", flush=True)
+#     return ym
+
+# # ==========================================
+# # 6. EXECUTE PARALLEL BATCHES
+# # ==========================================
+# if __name__ == '__main__':
+#     if len(tasks) > 0:
+#         print(f"\n🚀 Starting Batched PARALLEL extraction on {NUM_WORKERS} cores...")
+#         with Pool(processes=NUM_WORKERS) as pool:
+#             for completed_ym in pool.imap_unordered(process_single_month, tasks):
+#                 pass 
+
+#     # ==========================================
+#     # 7. FINAL MERGE (Specific for Datacenters)
+#     # ==========================================
+#     print("\n🧩 Merging results into final Datacenter JSONs...")
+    
+#     master_data = {dc: {} for dc in dc_ids}
+#     completed_files = glob.glob(os.path.join(INTERMEDIATE_DIR, '*_extracted.json'))
+    
+#     for c_file in completed_files:
+#         with open(c_file, 'r') as jf:
+#             month_data = json.load(jf)
+#             for dc in dc_ids:
+#                 if dc in month_data:
+#                     master_data[dc].update(month_data[dc])
+
+#     # Save them exactly where you requested: JSON_VERSION > State > DatacenterID_allyears.json
+#     for dc, state in zip(dc_ids, dc_states):
+#         final_file = os.path.join(OUTPUT_DIR, state, f"{dc}_allyears.json")
+        
+#         # Wrap it up so it matches the USCRN dictionary style perfectly
+#         wrapped_data = {dc: master_data[dc]}
+        
+#         with open(final_file, 'w') as jf:
+#             json.dump(wrapped_data, jf)
+
+#     print(f"\n✅ Extraction and Merge complete! Check {OUTPUT_DIR}")
+
+
+'''
+
+switching framework to slurm job array, if this doesn't work make it a nohup job 
+
+
+'''
+
+'''
+NLDAS-3 Datacenter Point Extraction (SLURM ARRAY VERSION)
+'''
 import os
 import glob
 import json
@@ -1134,7 +1371,7 @@ import pandas as pd
 import xarray as xr
 import netCDF4 as nc
 import warnings
-from multiprocessing import Pool, cpu_count
+import argparse
 from collections import defaultdict
 
 warnings.filterwarnings('ignore')
@@ -1147,99 +1384,24 @@ DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_da
 OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/JSON_VERSION'
 INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, '.monthly_checkpoints')
 
-# --- TEST SETTINGS ---
-TARGET_STATES = []       # Set to [] to run ALL states
-TEST_DAY = None #'20230101'        # e.g. '20230101' for 1 day. Set to None for the FULL run.
+TARGET_STATES = []  
+TEST_DAY = None  
 
 os.makedirs(INTERMEDIATE_DIR, exist_ok=True)
 
-slurm_cpus = os.environ.get('SLURM_CPUS_PER_TASK')
-if slurm_cpus:
-    NUM_WORKERS = int(slurm_cpus)
-else:
-    NUM_WORKERS = max(1, cpu_count() - 2)
-
 # ==========================================
-# 1. GATHER DATACENTER COORDINATES
+# CORE WORKER FUNCTION
 # ==========================================
-print("Gathering datacenter coordinates from IM3 Atlas...")
-df_dc = pd.read_csv(DATACENTER_CSV)
+def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_idxs):
+    if os.path.exists(out_path):
+        print(f"  [SKIP] Month {ym} already complete.")
+        return
 
-if TARGET_STATES:
-    df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
-
-dc_ids = df_dc['id'].astype(str).tolist()
-dc_states = df_dc['state_abb'].tolist()
-dc_lats = df_dc['lat'].tolist()
-dc_lons = df_dc['lon'].tolist()
-
-print(f"Found {len(dc_ids)} valid datacenters to process.")
-
-for state in set(dc_states):
-    os.makedirs(os.path.join(OUTPUT_DIR, state), exist_ok=True)
-
-# ==========================================
-# 2. FIND & BATCH NLDAS FILES BY MONTH
-# ==========================================
-nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
-print(f"Found {len(nldas_files)} total NLDAS files.")
-
-print("Batching files...")
-files_by_month = defaultdict(list)
-for f in nldas_files:
-    try:
-        basename = os.path.basename(f)
-        day_str = basename.split('.')[1][1:] # e.g., '20230101'
-        
-        # Filter for the specific test day if provided
-        if TEST_DAY and day_str != TEST_DAY:
-            continue
-            
-        yearmonth = day_str[:6] # e.g., '202301'
-        files_by_month[yearmonth].append(f)
-    except IndexError:
-        continue
-
-# ==========================================
-# 3. PRE-COMPUTE GRID INDICES
-# ==========================================
-print("Pre-computing nearest grid indices...")
-with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
-    lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
-    lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
-    grid_lats = ds_ref[lat_var].values
-    grid_lons = ds_ref[lon_var].values
-
-lat_idxs = np.array([int(np.abs(grid_lats - stn_lat).argmin()) for stn_lat in dc_lats])
-lon_idxs = np.array([int(np.abs(grid_lons - stn_lon).argmin()) for stn_lon in dc_lons])
-
-# ==========================================
-# 4. RESUME LOGIC & PAYLOAD CREATION
-# ==========================================
-tasks = []
-for ym, files in files_by_month.items():
-    month_output_file = os.path.join(INTERMEDIATE_DIR, f"{ym}_extracted.json")
-    
-    if os.path.exists(month_output_file):
-        print(f"  [SKIP] Month {ym} is already 100% processed. Skipping.")
-    else:
-        # Pack everything safely for the workers
-        tasks.append((ym, files, month_output_file, dc_ids, lat_idxs, lon_idxs))
-
-print(f"\n{len(tasks)} tasks queued for processing on {NUM_WORKERS} cores.")
-
-# ==========================================
-# 5. THE BULLETPROOF MONTHLY WORKER FUNCTION
-# ==========================================
-def process_single_month(batch_data):
-    ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_idxs = batch_data
-    total_files = len(files)
-    
+    print(f"  -> Starting month {ym} ({len(files)} files)")
     partial_path = out_path.replace('_extracted.json', '_partial.json')
     month_results = {dc: {ym: {}} for dc in wrk_dc_ids}
     processed_files = set()
     
-    # --- RESUME LOGIC ---
     if os.path.exists(partial_path):
         try:
             with open(partial_path, 'r') as jf:
@@ -1247,20 +1409,16 @@ def process_single_month(batch_data):
                 month_results = saved_state['data']
                 processed_files = set(saved_state['processed_files'])
         except json.JSONDecodeError:
-            pass # Start fresh if corrupt
+            pass 
             
     error_count = 0
-    
     for i, f in enumerate(files):
-        if f in processed_files:
-            continue
-            
+        if f in processed_files: continue
         try:
             basename = os.path.basename(f)
-            day = basename.split('.')[1][1:] # e.g., 20230101
+            day = basename.split('.')[1][1:]
             
             with nc.Dataset(f, 'r') as root:
-                # Load whole grids
                 t_grid = root.variables['Tair'][:].squeeze()
                 q_grid = root.variables['Qair'][:].squeeze()
                 p_grid = root.variables['PSurf'][:].squeeze()
@@ -1268,7 +1426,6 @@ def process_single_month(batch_data):
                 wn_grid = root.variables['Wind_N'][:].squeeze()
                 we_grid = root.variables['Wind_E'][:].squeeze()
                 
-                # Numpy Advanced Indexing (Grabs all datacenters instantly in 1 step!)
                 t_vals = t_grid[wrk_lat_idxs, wrk_lon_idxs]
                 q_vals = q_grid[wrk_lat_idxs, wrk_lon_idxs]
                 p_vals = p_grid[wrk_lat_idxs, wrk_lon_idxs]
@@ -1276,7 +1433,6 @@ def process_single_month(batch_data):
                 wn_vals = wn_grid[wrk_lat_idxs, wrk_lon_idxs]
                 we_vals = we_grid[wrk_lat_idxs, wrk_lon_idxs]
                 
-                # Assign the values rapidly in python memory
                 for idx, dc_name in enumerate(wrk_dc_ids):
                     if day not in month_results[dc_name][ym]:
                         month_results[dc_name][ym][day] = {
@@ -1292,62 +1448,109 @@ def process_single_month(batch_data):
                     month_results[dc_name][ym][day]['wind_e'].append(float(we_vals[idx]))
             
             processed_files.add(f)
-                    
         except Exception:
             error_count += 1
             
-        # --- SAVE PARTIAL CHECKPOINT EVERY 100 FILES ---
         if (i + 1) % 100 == 0:
             temp_partial = partial_path + ".tmp"
             with open(temp_partial, 'w') as jf:
                 json.dump({'data': month_results, 'processed_files': list(processed_files)}, jf)
             os.rename(temp_partial, partial_path)
             
-    # --- END OF MONTH: Save final and cleanup ---
     temp_path = out_path + ".tmp"
     with open(temp_path, 'w') as jf:
         json.dump(month_results, jf)
     os.rename(temp_path, out_path) 
-    
-    if os.path.exists(partial_path):
-        os.remove(partial_path)
+    if os.path.exists(partial_path): os.remove(partial_path)
         
-    print(f"  <- Finished batch {ym} ({total_files} files). (Errors: {error_count})", flush=True)
-    return ym
+    print(f"  <- Finished {ym}. Errors: {error_count}")
+
 
 # ==========================================
-# 6. EXECUTE PARALLEL BATCHES
+# MAIN EXECUTION
 # ==========================================
 if __name__ == '__main__':
-    if len(tasks) > 0:
-        print(f"\n🚀 Starting Batched PARALLEL extraction on {NUM_WORKERS} cores...")
-        with Pool(processes=NUM_WORKERS) as pool:
-            for completed_ym in pool.imap_unordered(process_single_month, tasks):
-                pass 
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--start', type=int, default=0, help='Start index for months list')
+    parser.add_argument('--end', type=int, default=None, help='End index for months list')
+    parser.add_argument('--merge', action='store_true', help='Run the final merge step')
+    args = parser.parse_args()
 
-    # ==========================================
-    # 7. FINAL MERGE (Specific for Datacenters)
-    # ==========================================
-    print("\n🧩 Merging results into final Datacenter JSONs...")
+    # 1. Gather Coordinates
+    df_dc = pd.read_csv(DATACENTER_CSV)
+    if TARGET_STATES:
+        df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
     
-    master_data = {dc: {} for dc in dc_ids}
-    completed_files = glob.glob(os.path.join(INTERMEDIATE_DIR, '*_extracted.json'))
+    dc_ids = df_dc['id'].astype(str).tolist()
+    dc_states = df_dc['state_abb'].tolist()
+    dc_lats = df_dc['lat'].tolist()
+    dc_lons = df_dc['lon'].tolist()
+
+    for state in set(dc_states):
+        os.makedirs(os.path.join(OUTPUT_DIR, state), exist_ok=True)
+
+    # ---------------------------------------------------------
+    # IF MERGE FLAG IS PASSED, ONLY RUN THE MERGE AND EXIT
+    # ---------------------------------------------------------
+    if args.merge:
+        print("\n🧩 Merging results into final Datacenter JSONs...")
+        master_data = {dc: {} for dc in dc_ids}
+        completed_files = glob.glob(os.path.join(INTERMEDIATE_DIR, '*_extracted.json'))
+        
+        for c_file in completed_files:
+            with open(c_file, 'r') as jf:
+                month_data = json.load(jf)
+                for dc in dc_ids:
+                    if dc in month_data:
+                        master_data[dc].update(month_data[dc])
+
+        for dc, state in zip(dc_ids, dc_states):
+            final_file = os.path.join(OUTPUT_DIR, state, f"{dc}_allyears.json")
+            with open(final_file, 'w') as jf:
+                json.dump({dc: master_data[dc]}, jf)
+        
+        print(f"\n✅ Extraction and Merge complete! Check {OUTPUT_DIR}")
+        exit()
+
+    # ---------------------------------------------------------
+    # NORMAL PROCESSING (ARRAY JOB)
+    # ---------------------------------------------------------
+    nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
     
-    for c_file in completed_files:
-        with open(c_file, 'r') as jf:
-            month_data = json.load(jf)
-            for dc in dc_ids:
-                if dc in month_data:
-                    master_data[dc].update(month_data[dc])
+    files_by_month = defaultdict(list)
+    for f in nldas_files:
+        try:
+            basename = os.path.basename(f)
+            day_str = basename.split('.')[1][1:]
+            if TEST_DAY and day_str != TEST_DAY: continue
+            files_by_month[day_str[:6]].append(f)
+        except IndexError:
+            continue
 
-    # Save them exactly where you requested: JSON_VERSION > State > DatacenterID_allyears.json
-    for dc, state in zip(dc_ids, dc_states):
-        final_file = os.path.join(OUTPUT_DIR, state, f"{dc}_allyears.json")
-        
-        # Wrap it up so it matches the USCRN dictionary style perfectly
-        wrapped_data = {dc: master_data[dc]}
-        
-        with open(final_file, 'w') as jf:
-            json.dump(wrapped_data, jf)
+    # Sort the months so every array job sees the exact same list order
+    all_months = sorted(list(files_by_month.keys()))
+    
+    # Slice the list for this specific array job
+    end_idx = args.end if args.end else len(all_months)
+    months_to_process = all_months[args.start:end_idx]
 
-    print(f"\n✅ Extraction and Merge complete! Check {OUTPUT_DIR}")
+    if not months_to_process:
+        print("No months to process for these indices. Exiting.")
+        exit()
+
+    print(f"Pre-computing indices... Array job will process {len(months_to_process)} months.")
+    with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
+        lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
+        lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
+        grid_lats = ds_ref[lat_var].values
+        grid_lons = ds_ref[lon_var].values
+
+    lat_idxs = np.array([int(np.abs(grid_lats - stn_lat).argmin()) for stn_lat in dc_lats])
+    lon_idxs = np.array([int(np.abs(grid_lons - stn_lon).argmin()) for stn_lon in dc_lons])
+
+    # Run loop sequentially for the chunk
+    for ym in months_to_process:
+        out_file = os.path.join(INTERMEDIATE_DIR, f"{ym}_extracted.json")
+        process_single_month(ym, files_by_month[ym], out_file, dc_ids, lat_idxs, lon_idxs)
+
+    print("Array chunk complete!")
