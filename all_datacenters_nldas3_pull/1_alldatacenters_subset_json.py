@@ -1511,7 +1511,7 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
             # ---------------------------------------------------------
             for var_name in variables_to_pull:
                 grid = root.variables[var_name][:]
-                print(grid)
+                #print(grid)
                 if grid.ndim == 3:
                     vals = grid[:, wrk_lat_idxs, wrk_lon_idxs]
                 else:
@@ -1531,7 +1531,7 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
                         'rainf': [], 'wind_n': [], 'wind_e': []
                     }
 
-                print(day)
+                #print(day)
                 month_results[dc_name][ym][day]['tair'].extend(extracted['Tair'][:, idx].tolist())
                 month_results[dc_name][ym][day]['qair'].extend(extracted['Qair'][:, idx].tolist())
                 month_results[dc_name][ym][day]['psurf'].extend(extracted['PSurf'][:, idx].tolist())
