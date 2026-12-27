@@ -1419,35 +1419,103 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
     idx_lon = xr.DataArray(wrk_lon_idxs, dims=['station'])
 
     error_count = 0
+    # for i, f in tqdm.tqdm(enumerate(files)):
+    #     if f in processed_files: continue
+    #     # try:
+    #     basename = os.path.basename(f)
+    #     day = basename.split('.')[1][1:]
+        
+    #     with xr.open_dataset(f, engine='netcdf4') as ds:
+    #         # ---------------------------------------------------------
+    #         # THE "LASER" METHOD: Extracts ONLY the 1400 points directly from disk
+    #         # ---------------------------------------------------------
+    #         ds_pts = ds.isel({lat_dim_name: idx_lat, lon_dim_name: idx_lon})
+            
+    #         # Load the tiny extracted points into memory
+    #         t_vals = ds_pts['Tair'].values
+    #         q_vals = ds_pts['Qair'].values
+    #         p_vals = ds_pts['PSurf'].values
+    #         r_vals = ds_pts['Rainf'].values
+    #         wn_vals = ds_pts['Wind_N'].values
+    #         we_vals = ds_pts['Wind_E'].values
+            
+    #         # Check if 2D (time, station) or 1D (station)
+    #         if t_vals.ndim == 1:
+    #             t_vals = t_vals[np.newaxis, :]
+    #             q_vals = q_vals[np.newaxis, :]
+    #             p_vals = p_vals[np.newaxis, :]
+    #             r_vals = r_vals[np.newaxis, :]
+    #             wn_vals = wn_vals[np.newaxis, :]
+    #             we_vals = we_vals[np.newaxis, :]
+            
+    #         for idx, dc_name in enumerate(wrk_dc_ids):
+    #             if day not in month_results[dc_name][ym]:
+    #                 month_results[dc_name][ym][day] = {
+    #                     'tair': [], 'qair': [], 'psurf': [],
+    #                     'rainf': [], 'wind_n': [], 'wind_e': []
+    #                 }
+                
+    #             # Convert float32 to python floats and append all 24 hours
+    #             month_results[dc_name][ym][day]['tair'].extend(t_vals[:, idx].astype(float).tolist())
+    #             month_results[dc_name][ym][day]['qair'].extend(q_vals[:, idx].astype(float).tolist())
+    #             month_results[dc_name][ym][day]['psurf'].extend(p_vals[:, idx].astype(float).tolist())
+    #             month_results[dc_name][ym][day]['rainf'].extend(r_vals[:, idx].astype(float).tolist())
+    #             month_results[dc_name][ym][day]['wind_n'].extend(wn_vals[:, idx].astype(float).tolist())
+    #             month_results[dc_name][ym][day]['wind_e'].extend(we_vals[:, idx].astype(float).tolist())
+        
+    #     processed_files.add(f)
+        
+    #     # except Exception as e:
+    #     #     if error_count == 0: # Print only the first error so it doesn't spam your logs
+    #     #         print(f"  [ERROR] Failed on {f}. Reason: {e}")
+    #     #     error_count += 1
+
+    #        # Force Python to dump memory every 10 files
+    #     if (i + 1) % 10 == 0:
+    #         gc.collect()
+            
+    #     if (i + 1) % 100 == 0:
+    #         temp_partial = partial_path + ".tmp"
+    #         with open(temp_partial, 'w') as jf:
+    #             json.dump({'data': month_results, 'processed_files': list(processed_files)}, jf)
+    #         os.rename(temp_partial, partial_path)
+            
+    # temp_path = out_path + ".tmp"
+    # with open(temp_path, 'w') as jf:
+    #     json.dump(month_results, jf)
+    # os.rename(temp_path, out_path) 
+    # if os.path.exists(partial_path): os.remove(partial_path)
+        
+    # print(f"  <- Finished {ym}. Errors: {error_count}")
     for i, f in tqdm.tqdm(enumerate(files)):
         if f in processed_files: continue
         # try:
         basename = os.path.basename(f)
         day = basename.split('.')[1][1:]
         
-        with xr.open_dataset(f, engine='netcdf4') as ds:
+        with nc.Dataset(f, 'r') as root:
+            root.set_auto_mask(False) 
+            
+            extracted = {}
+            variables_to_pull = ['Tair', 'Qair', 'PSurf', 'Rainf', 'Wind_N', 'Wind_E']
+            
             # ---------------------------------------------------------
-            # THE "LASER" METHOD: Extracts ONLY the 1400 points directly from disk
+            # MEMORY FIX: Load, extract, and DELETE one variable at a time!
             # ---------------------------------------------------------
-            ds_pts = ds.isel({lat_dim_name: idx_lat, lon_dim_name: idx_lon})
+            for var_name in variables_to_pull:
+                grid = root.variables[var_name][:]
+                
+                if grid.ndim == 3:
+                    vals = grid[:, wrk_lat_idxs, wrk_lon_idxs]
+                else:
+                    vals = grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
+                    
+                extracted[var_name] = vals
+                
+                # Dump the massive grid from memory IMMEDIATELY!
+                del grid 
             
-            # Load the tiny extracted points into memory
-            t_vals = ds_pts['Tair'].values
-            q_vals = ds_pts['Qair'].values
-            p_vals = ds_pts['PSurf'].values
-            r_vals = ds_pts['Rainf'].values
-            wn_vals = ds_pts['Wind_N'].values
-            we_vals = ds_pts['Wind_E'].values
-            
-            # Check if 2D (time, station) or 1D (station)
-            if t_vals.ndim == 1:
-                t_vals = t_vals[np.newaxis, :]
-                q_vals = q_vals[np.newaxis, :]
-                p_vals = p_vals[np.newaxis, :]
-                r_vals = r_vals[np.newaxis, :]
-                wn_vals = wn_vals[np.newaxis, :]
-                we_vals = we_vals[np.newaxis, :]
-            
+            # Now append the tiny extracted points to our results
             for idx, dc_name in enumerate(wrk_dc_ids):
                 if day not in month_results[dc_name][ym]:
                     month_results[dc_name][ym][day] = {
@@ -1455,24 +1523,22 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
                         'rainf': [], 'wind_n': [], 'wind_e': []
                     }
                 
-                # Convert float32 to python floats and append all 24 hours
-                month_results[dc_name][ym][day]['tair'].extend(t_vals[:, idx].astype(float).tolist())
-                month_results[dc_name][ym][day]['qair'].extend(q_vals[:, idx].astype(float).tolist())
-                month_results[dc_name][ym][day]['psurf'].extend(p_vals[:, idx].astype(float).tolist())
-                month_results[dc_name][ym][day]['rainf'].extend(r_vals[:, idx].astype(float).tolist())
-                month_results[dc_name][ym][day]['wind_n'].extend(wn_vals[:, idx].astype(float).tolist())
-                month_results[dc_name][ym][day]['wind_e'].extend(we_vals[:, idx].astype(float).tolist())
+                month_results[dc_name][ym][day]['tair'].extend(extracted['Tair'][:, idx].tolist())
+                month_results[dc_name][ym][day]['qair'].extend(extracted['Qair'][:, idx].tolist())
+                month_results[dc_name][ym][day]['psurf'].extend(extracted['PSurf'][:, idx].tolist())
+                month_results[dc_name][ym][day]['rainf'].extend(extracted['Rainf'][:, idx].tolist())
+                month_results[dc_name][ym][day]['wind_n'].extend(extracted['Wind_N'][:, idx].tolist())
+                month_results[dc_name][ym][day]['wind_e'].extend(extracted['Wind_E'][:, idx].tolist())
         
         processed_files.add(f)
         
         # except Exception as e:
-        #     if error_count == 0: # Print only the first error so it doesn't spam your logs
+        #     if error_count == 0: 
         #         print(f"  [ERROR] Failed on {f}. Reason: {e}")
         #     error_count += 1
 
-           # Force Python to dump memory every 10 files
-        if (i + 1) % 10 == 0:
-            gc.collect()
+        # Force Python to empty the trash
+        gc.collect()
             
         if (i + 1) % 100 == 0:
             temp_partial = partial_path + ".tmp"
@@ -1487,6 +1553,8 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
     if os.path.exists(partial_path): os.remove(partial_path)
         
     print(f"  <- Finished {ym}. Errors: {error_count}")
+
+
 
 
 # ==========================================
