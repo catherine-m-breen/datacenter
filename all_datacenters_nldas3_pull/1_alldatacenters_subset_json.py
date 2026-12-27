@@ -1394,7 +1394,9 @@ os.makedirs(INTERMEDIATE_DIR, exist_ok=True)
 # ==========================================
 # CORE WORKER FUNCTION
 # ==========================================
-def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_idxs):
+#def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_idxs):
+#def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_idxs):
+def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_idxs, lat_dim_name, lon_dim_name):
     if os.path.exists(out_path):
         print(f"  [SKIP] Month {ym} already complete.")
         return
@@ -1412,7 +1414,10 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
                 processed_files = set(saved_state['processed_files'])
         except json.JSONDecodeError:
             pass 
-            
+
+    idx_lat = xr.DataArray(wrk_lat_idxs, dims=['station'])
+    idx_lon = xr.DataArray(wrk_lon_idxs, dims=['station'])
+
     error_count = 0
     for i, f in tqdm.tqdm(enumerate(files)):
         if f in processed_files: continue
@@ -1420,34 +1425,28 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
             basename = os.path.basename(f)
             day = basename.split('.')[1][1:]
             
-            with nc.Dataset(f, 'r') as root:
-                # CRITICAL: Prevents NetCDF4 from creating memory-heavy MaskedArrays
-                root.set_auto_mask(False) 
+            with xr.open_dataset(f, engine='netcdf4') as ds:
+                # ---------------------------------------------------------
+                # THE "LASER" METHOD: Extracts ONLY the 1400 points directly from disk
+                # ---------------------------------------------------------
+                ds_pts = ds.isel({lat_dim_name: idx_lat, lon_dim_name: idx_lon})
                 
-                # Read raw numpy arrays
-                t_grid = root.variables['Tair'][:]
-                q_grid = root.variables['Qair'][:]
-                p_grid = root.variables['PSurf'][:]
-                r_grid = root.variables['Rainf'][:]
-                wn_grid = root.variables['Wind_N'][:]
-                we_grid = root.variables['Wind_E'][:]
+                # Load the tiny extracted points into memory
+                t_vals = ds_pts['Tair'].values
+                q_vals = ds_pts['Qair'].values
+                p_vals = ds_pts['PSurf'].values
+                r_vals = ds_pts['Rainf'].values
+                wn_vals = ds_pts['Wind_N'].values
+                we_vals = ds_pts['Wind_E'].values
                 
-                # Handle 3D (time, lat, lon) vs 2D (lat, lon) dynamically
-                if t_grid.ndim == 3:
-                    t_vals = t_grid[:, wrk_lat_idxs, wrk_lon_idxs]
-                    q_vals = q_grid[:, wrk_lat_idxs, wrk_lon_idxs]
-                    p_vals = p_grid[:, wrk_lat_idxs, wrk_lon_idxs]
-                    r_vals = r_grid[:, wrk_lat_idxs, wrk_lon_idxs]
-                    wn_vals = wn_grid[:, wrk_lat_idxs, wrk_lon_idxs]
-                    we_vals = we_grid[:, wrk_lat_idxs, wrk_lon_idxs]
-                else:
-                    # If it's 2D, add a dummy time dimension so the loop below still works
-                    t_vals = t_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
-                    q_vals = q_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
-                    p_vals = p_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
-                    r_vals = r_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
-                    wn_vals = wn_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
-                    we_vals = we_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
+                # Check if 2D (time, station) or 1D (station)
+                if t_vals.ndim == 1:
+                    t_vals = t_vals[np.newaxis, :]
+                    q_vals = q_vals[np.newaxis, :]
+                    p_vals = p_vals[np.newaxis, :]
+                    r_vals = r_vals[np.newaxis, :]
+                    wn_vals = wn_vals[np.newaxis, :]
+                    we_vals = we_vals[np.newaxis, :]
                 
                 for idx, dc_name in enumerate(wrk_dc_ids):
                     if day not in month_results[dc_name][ym]:
@@ -1456,14 +1455,13 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
                             'rainf': [], 'wind_n': [], 'wind_e': []
                         }
                     
-                    
-                    # .extend() adds all 24 hours to the list at once!
-                    month_results[dc_name][ym][day]['tair'].extend(t_vals[:, idx].tolist())
-                    month_results[dc_name][ym][day]['qair'].extend(q_vals[:, idx].tolist())
-                    month_results[dc_name][ym][day]['psurf'].extend(p_vals[:, idx].tolist())
-                    month_results[dc_name][ym][day]['rainf'].extend(r_vals[:, idx].tolist())
-                    month_results[dc_name][ym][day]['wind_n'].extend(wn_vals[:, idx].tolist())
-                    month_results[dc_name][ym][day]['wind_e'].extend(we_vals[:, idx].tolist())
+                    # Convert float32 to python floats and append all 24 hours
+                    month_results[dc_name][ym][day]['tair'].extend(t_vals[:, idx].astype(float).tolist())
+                    month_results[dc_name][ym][day]['qair'].extend(q_vals[:, idx].astype(float).tolist())
+                    month_results[dc_name][ym][day]['psurf'].extend(p_vals[:, idx].astype(float).tolist())
+                    month_results[dc_name][ym][day]['rainf'].extend(r_vals[:, idx].astype(float).tolist())
+                    month_results[dc_name][ym][day]['wind_n'].extend(wn_vals[:, idx].astype(float).tolist())
+                    month_results[dc_name][ym][day]['wind_e'].extend(we_vals[:, idx].astype(float).tolist())
             
             processed_files.add(f)
             
@@ -1631,7 +1629,9 @@ if __name__ == '__main__':
         if TEST_DAY:
             month_files = [f for f in month_files if f.split('.')[1][1:9] == TEST_DAY]
             
+        # out_file = os.path.join(INTERMEDIATE_DIR, f"{ym}_extracted.json")
+        # process_single_month(ym, month_files, out_file, dc_ids, lat_idxs, lon_idxs)
         out_file = os.path.join(INTERMEDIATE_DIR, f"{ym}_extracted.json")
-        process_single_month(ym, month_files, out_file, dc_ids, lat_idxs, lon_idxs)
+        process_single_month(ym, month_files, out_file, dc_ids, lat_idxs, lon_idxs, lat_var, lon_var)
 
     print("Array chunk complete!")
