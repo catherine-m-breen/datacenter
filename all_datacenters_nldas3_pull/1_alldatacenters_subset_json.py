@@ -1406,7 +1406,7 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
     month_results = {dc: {ym: {}} for dc in wrk_dc_ids}
     print(month_results.keys())
     processed_files = set()
-    print(processed_files[1])
+    #print(processed_files[1])
     
     if os.path.exists(partial_path):
         # try:
