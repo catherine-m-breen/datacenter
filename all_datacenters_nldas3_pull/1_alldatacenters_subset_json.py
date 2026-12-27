@@ -1499,7 +1499,7 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
         basename = os.path.basename(f)
        # print(basename)
         day = basename.split('.')[1][1:]
-        print(day)
+        #print(day)
         with nc.Dataset(f, 'r') as root:
             root.set_auto_mask(False) 
             
@@ -1523,8 +1523,8 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
                 del grid 
             
             # Now append the tiny extracted points to our results
-            for idx, dc_name in tqdm.tqdm(enumerate(wrk_dc_ids)):
-                print(idx, dc_name)
+            for idx, dc_name in (enumerate(wrk_dc_ids)):
+                #print(idx, dc_name)
                 if day not in month_results[dc_name][ym]:
                     month_results[dc_name][ym][day] = {
                         'tair': [], 'qair': [], 'psurf': [],
