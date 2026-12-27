@@ -1384,7 +1384,7 @@ warnings.filterwarnings('ignore')
 NLDAS_DIR = '/discover/nobackup/projects/eis_nldas3/DATA/forcing/hourly'
 DATACENTER_CSV = '/discover/nobackup/cmbreen/datacenters/data/im3_open_source_data_center_atlas_v2026.02.09.csv'
 OUTPUT_DIR = '/discover/nobackup/cmbreen/datacenters/JSON_VERSION'
-INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, '.monthly_checkpoints')
+INTERMEDIATE_DIR = os.path.join(OUTPUT_DIR, 'monthly_checkpoints')
 
 TARGET_STATES = []  
 TEST_DAY = None  
@@ -1404,20 +1404,20 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
     print(f"  -> Starting month {ym} ({len(files)} files)")
     partial_path = out_path.replace('_extracted.json', '_partial.json')
     month_results = {dc: {ym: {}} for dc in wrk_dc_ids}
-    print(month_results.keys())
+   # print(month_results.keys())
     processed_files = set()
     #print(processed_files[1])
     
     if os.path.exists(partial_path):
         # try:
-        print(partial_path)
+        #print(partial_path)
         with open(partial_path, 'r') as jf:
             saved_state = json.load(jf)
-            print(saved_state)
+         #   print(saved_state)
             month_results = saved_state['data']
-            print(month_results)
+          #  print(month_results)
             processed_files = set(saved_state['processed_files'])
-            print(processed_files)
+         #   print(processed_files)
         # except json.JSONDecodeError:
         #     pass 
 
@@ -1497,7 +1497,7 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
         if f in processed_files: continue
         # try:
         basename = os.path.basename(f)
-        print(basename)
+       # print(basename)
         day = basename.split('.')[1][1:]
         print(day)
         with nc.Dataset(f, 'r') as root:
@@ -1575,7 +1575,7 @@ if __name__ == '__main__':
     job_id = os.environ.get('SLURM_ARRAY_JOB_ID', 'Local')
     task_id = os.environ.get('SLURM_ARRAY_TASK_ID', 'Run')
     cpus_allocated = os.environ.get('SLURM_CPUS_PER_TASK', '1')
-    
+
     print(f"==========================================")
     print(f"SLURM Job ID   : {job_id}_{task_id}")
     print(f"Allocated CPUs : {cpus_allocated}")
@@ -1592,7 +1592,7 @@ if __name__ == '__main__':
     df_dc = pd.read_csv(DATACENTER_CSV)
     if TARGET_STATES:
         df_dc = df_dc[df_dc['state_abb'].isin(TARGET_STATES)].copy()
-    
+
     dc_ids = df_dc['id'].astype(str).tolist()
     dc_states = df_dc['state_abb'].tolist()
     dc_lats = df_dc['lat'].tolist()
