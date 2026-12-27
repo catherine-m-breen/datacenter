@@ -1410,8 +1410,10 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
     
     if os.path.exists(partial_path):
         # try:
+        print(partial_path)
         with open(partial_path, 'r') as jf:
             saved_state = json.load(jf)
+            print(saved_state)
             month_results = saved_state['data']
             processed_files = set(saved_state['processed_files'])
         # except json.JSONDecodeError:
