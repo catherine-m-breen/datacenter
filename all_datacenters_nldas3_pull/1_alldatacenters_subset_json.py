@@ -1533,11 +1533,11 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
 
                 #print(day)
                 month_results[dc_name][ym][day]['tair'].extend(extracted['Tair'][:, idx].tolist())
-                month_results[dc_name][ym][day]['qair'].extend(extracted['Qair'][:, idx].tolist())
-                month_results[dc_name][ym][day]['psurf'].extend(extracted['PSurf'][:, idx].tolist())
-                month_results[dc_name][ym][day]['rainf'].extend(extracted['Rainf'][:, idx].tolist())
-                month_results[dc_name][ym][day]['wind_n'].extend(extracted['Wind_N'][:, idx].tolist())
-                month_results[dc_name][ym][day]['wind_e'].extend(extracted['Wind_E'][:, idx].tolist())
+                # month_results[dc_name][ym][day]['qair'].extend(extracted['Qair'][:, idx].tolist())
+                # month_results[dc_name][ym][day]['psurf'].extend(extracted['PSurf'][:, idx].tolist())
+                # month_results[dc_name][ym][day]['rainf'].extend(extracted['Rainf'][:, idx].tolist())
+                # month_results[dc_name][ym][day]['wind_n'].extend(extracted['Wind_N'][:, idx].tolist())
+                # month_results[dc_name][ym][day]['wind_e'].extend(extracted['Wind_E'][:, idx].tolist())
         
         processed_files.add(f)
         
