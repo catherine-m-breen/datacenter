@@ -1374,6 +1374,7 @@ import warnings
 import argparse
 from collections import defaultdict
 import tqdm 
+import gc
 
 warnings.filterwarnings('ignore')
 
@@ -1413,26 +1414,40 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
             pass 
             
     error_count = 0
-    for i, f in tqdm.tqdm(enumerate(files), mininterval=10):
+    for i, f in tqdm.tqdm(enumerate(files)):
         if f in processed_files: continue
         try:
             basename = os.path.basename(f)
             day = basename.split('.')[1][1:]
             
             with nc.Dataset(f, 'r') as root:
-                t_grid = root.variables['Tair'][:].squeeze()
-                q_grid = root.variables['Qair'][:].squeeze()
-                p_grid = root.variables['PSurf'][:].squeeze()
-                r_grid = root.variables['Rainf'][:].squeeze()
-                wn_grid = root.variables['Wind_N'][:].squeeze()
-                we_grid = root.variables['Wind_E'][:].squeeze()
+                # CRITICAL: Prevents NetCDF4 from creating memory-heavy MaskedArrays
+                root.set_auto_mask(False) 
                 
-                t_vals = t_grid[wrk_lat_idxs, wrk_lon_idxs]
-                q_vals = q_grid[wrk_lat_idxs, wrk_lon_idxs]
-                p_vals = p_grid[wrk_lat_idxs, wrk_lon_idxs]
-                r_vals = r_grid[wrk_lat_idxs, wrk_lon_idxs]
-                wn_vals = wn_grid[wrk_lat_idxs, wrk_lon_idxs]
-                we_vals = we_grid[wrk_lat_idxs, wrk_lon_idxs]
+                # Read raw numpy arrays
+                t_grid = root.variables['Tair'][:]
+                q_grid = root.variables['Qair'][:]
+                p_grid = root.variables['PSurf'][:]
+                r_grid = root.variables['Rainf'][:]
+                wn_grid = root.variables['Wind_N'][:]
+                we_grid = root.variables['Wind_E'][:]
+                
+                # Handle 3D (time, lat, lon) vs 2D (lat, lon) dynamically
+                if t_grid.ndim == 3:
+                    t_vals = t_grid[:, wrk_lat_idxs, wrk_lon_idxs]
+                    q_vals = q_grid[:, wrk_lat_idxs, wrk_lon_idxs]
+                    p_vals = p_grid[:, wrk_lat_idxs, wrk_lon_idxs]
+                    r_vals = r_grid[:, wrk_lat_idxs, wrk_lon_idxs]
+                    wn_vals = wn_grid[:, wrk_lat_idxs, wrk_lon_idxs]
+                    we_vals = we_grid[:, wrk_lat_idxs, wrk_lon_idxs]
+                else:
+                    # If it's 2D, add a dummy time dimension so the loop below still works
+                    t_vals = t_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
+                    q_vals = q_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
+                    p_vals = p_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
+                    r_vals = r_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
+                    wn_vals = wn_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
+                    we_vals = we_grid[wrk_lat_idxs, wrk_lon_idxs][np.newaxis, :]
                 
                 for idx, dc_name in enumerate(wrk_dc_ids):
                     if day not in month_results[dc_name][ym]:
@@ -1441,18 +1456,25 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
                             'rainf': [], 'wind_n': [], 'wind_e': []
                         }
                     
-                    month_results[dc_name][ym][day]['tair'].append(float(t_vals[idx]))
-                    month_results[dc_name][ym][day]['qair'].append(float(q_vals[idx]))
-                    month_results[dc_name][ym][day]['psurf'].append(float(p_vals[idx]))
-                    month_results[dc_name][ym][day]['rainf'].append(float(r_vals[idx]))
-                    month_results[dc_name][ym][day]['wind_n'].append(float(wn_vals[idx]))
-                    month_results[dc_name][ym][day]['wind_e'].append(float(we_vals[idx]))
+                    
+                    # .extend() adds all 24 hours to the list at once!
+                    month_results[dc_name][ym][day]['tair'].extend(t_vals[:, idx].tolist())
+                    month_results[dc_name][ym][day]['qair'].extend(q_vals[:, idx].tolist())
+                    month_results[dc_name][ym][day]['psurf'].extend(p_vals[:, idx].tolist())
+                    month_results[dc_name][ym][day]['rainf'].extend(r_vals[:, idx].tolist())
+                    month_results[dc_name][ym][day]['wind_n'].extend(wn_vals[:, idx].tolist())
+                    month_results[dc_name][ym][day]['wind_e'].extend(we_vals[:, idx].tolist())
             
             processed_files.add(f)
+            
         except Exception as e:
             if error_count == 0: # Print only the first error so it doesn't spam your logs
                 print(f"  [ERROR] Failed on {f}. Reason: {e}")
             error_count += 1
+
+           # Force Python to dump memory every 10 files
+        if (i + 1) % 10 == 0:
+            gc.collect()
             
         if (i + 1) % 100 == 0:
             temp_partial = partial_path + ".tmp"
