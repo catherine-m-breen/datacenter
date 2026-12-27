@@ -1504,7 +1504,7 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
             root.set_auto_mask(False) 
             
             extracted = {}
-            variables_to_pull = ['Tair', 'Qair', 'PSurf', 'Rainf', 'Wind_N', 'Wind_E']
+            variables_to_pull = ['Tair'] #, 'Qair', 'PSurf', 'Rainf', 'Wind_N', 'Wind_E']
             
             # ---------------------------------------------------------
             # MEMORY FIX: Load, extract, and DELETE one variable at a time!
