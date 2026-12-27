@@ -1473,6 +1473,18 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
 # MAIN EXECUTION
 # ==========================================
 if __name__ == '__main__':
+
+    # Print SLURM Job info
+    job_id = os.environ.get('SLURM_ARRAY_JOB_ID', 'Local')
+    task_id = os.environ.get('SLURM_ARRAY_TASK_ID', 'Run')
+    cpus_allocated = os.environ.get('SLURM_CPUS_PER_TASK', '1')
+    
+    print(f"==========================================")
+    print(f"SLURM Job ID   : {job_id}_{task_id}")
+    print(f"Allocated CPUs : {cpus_allocated}")
+    print(f"==========================================")
+
+
     parser = argparse.ArgumentParser()
     parser.add_argument('--start', type=int, default=0, help='Start index for months list')
     parser.add_argument('--end', type=int, default=None, help='End index for months list')
