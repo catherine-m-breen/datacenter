@@ -1373,6 +1373,7 @@ import netCDF4 as nc
 import warnings
 import argparse
 from collections import defaultdict
+import tqdm 
 
 warnings.filterwarnings('ignore')
 
@@ -1412,7 +1413,7 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
             pass 
             
     error_count = 0
-    for i, f in enumerate(files):
+    for i, f in tqdm.tqdm(enumerate(files), mininterval=10):
         if f in processed_files: continue
         try:
             basename = os.path.basename(f)
@@ -1448,7 +1449,9 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
                     month_results[dc_name][ym][day]['wind_e'].append(float(we_vals[idx]))
             
             processed_files.add(f)
-        except Exception:
+        except Exception as e:
+            if error_count == 0: # Print only the first error so it doesn't spam your logs
+                print(f"  [ERROR] Failed on {f}. Reason: {e}")
             error_count += 1
             
         if (i + 1) % 100 == 0:
@@ -1512,23 +1515,55 @@ if __name__ == '__main__':
         print(f"\n✅ Extraction and Merge complete! Check {OUTPUT_DIR}")
         exit()
 
-    # ---------------------------------------------------------
-    # NORMAL PROCESSING (ARRAY JOB)
-    # ---------------------------------------------------------
-    nldas_files = sorted(glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc')))
+    # # ---------------------------------------------------------
+    # # NORMAL PROCESSING (ARRAY JOB)
+    # # ---------------------------------------------------------
+    # nldas_files = glob.glob(os.path.join(NLDAS_DIR, '*', '*.nc'))
     
-    files_by_month = defaultdict(list)
-    for f in nldas_files:
-        try:
-            basename = os.path.basename(f)
-            day_str = basename.split('.')[1][1:]
-            if TEST_DAY and day_str != TEST_DAY: continue
-            files_by_month[day_str[:6]].append(f)
-        except IndexError:
-            continue
+    # files_by_month = defaultdict(list)
+    # for f in nldas_files:
+    #     try:
+    #         basename = os.path.basename(f)
+    #         day_str = basename.split('.')[1][1:]
+    #         if TEST_DAY and day_str != TEST_DAY: continue
+    #         files_by_month[day_str[:6]].append(f)
+    #     except IndexError:
+    #         continue
 
-    # Sort the months so every array job sees the exact same list order
-    all_months = sorted(list(files_by_month.keys()))
+    # # Sort the months so every array job sees the exact same list order
+    # all_months = sorted(list(files_by_month.keys()))
+    
+    # # Slice the list for this specific array job
+    # end_idx = args.end if args.end else len(all_months)
+    # months_to_process = all_months[args.start:end_idx]
+
+    # if not months_to_process:
+    #     print("No months to process for these indices. Exiting.")
+    #     exit()
+
+    # print(f"Pre-computing indices... Array job will process {len(months_to_process)} months.")
+    # with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
+    #     lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
+    #     lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
+    #     grid_lats = ds_ref[lat_var].values
+    #     grid_lons = ds_ref[lon_var].values
+
+    # lat_idxs = np.array([int(np.abs(grid_lats - stn_lat).argmin()) for stn_lat in dc_lats])
+    # lon_idxs = np.array([int(np.abs(grid_lons - stn_lon).argmin()) for stn_lon in dc_lons])
+
+    # # Run loop sequentially for the chunk
+    # for ym in months_to_process:
+    #     out_file = os.path.join(INTERMEDIATE_DIR, f"{ym}_extracted.json")
+    #     process_single_month(ym, files_by_month[ym], out_file, dc_ids, lat_idxs, lon_idxs)
+
+    # print("Array chunk complete!")
+
+    # ---------------------------------------------------------
+    # NORMAL PROCESSING (ARRAY JOB) - OPTIMIZED FOR HPC
+    # ---------------------------------------------------------
+    
+    # FAST WAY: List only the month directories (instant), not the 250,000 files
+    all_months = sorted([d for d in os.listdir(NLDAS_DIR) if d.isdigit() and len(d) == 6])
     
     # Slice the list for this specific array job
     end_idx = args.end if args.end else len(all_months)
@@ -1539,7 +1574,13 @@ if __name__ == '__main__':
         exit()
 
     print(f"Pre-computing indices... Array job will process {len(months_to_process)} months.")
-    with xr.open_dataset(nldas_files[0], engine='netcdf4') as ds_ref:
+    
+    # Get a reference file from the first month we are processing to build lat/lon indices
+    ref_files = glob.glob(os.path.join(NLDAS_DIR, months_to_process[0], '*.nc'))
+    if not ref_files:
+        raise FileNotFoundError(f"No .nc files found in {months_to_process[0]}")
+        
+    with xr.open_dataset(ref_files[0], engine='netcdf4') as ds_ref:
         lat_var = 'lat' if 'lat' in ds_ref.coords else 'latitude'
         lon_var = 'lon' if 'lon' in ds_ref.coords else 'longitude'
         grid_lats = ds_ref[lat_var].values
@@ -1550,7 +1591,13 @@ if __name__ == '__main__':
 
     # Run loop sequentially for the chunk
     for ym in months_to_process:
+        # Glob ONLY the files for this specific month (~720 files, very fast)
+        month_files = sorted(glob.glob(os.path.join(NLDAS_DIR, ym, '*.nc')))
+        
+        if TEST_DAY:
+            month_files = [f for f in month_files if f.split('.')[1][1:9] == TEST_DAY]
+            
         out_file = os.path.join(INTERMEDIATE_DIR, f"{ym}_extracted.json")
-        process_single_month(ym, files_by_month[ym], out_file, dc_ids, lat_idxs, lon_idxs)
+        process_single_month(ym, month_files, out_file, dc_ids, lat_idxs, lon_idxs)
 
     print("Array chunk complete!")
