@@ -1415,7 +1415,9 @@ def process_single_month(ym, files, out_path, wrk_dc_ids, wrk_lat_idxs, wrk_lon_
             saved_state = json.load(jf)
             print(saved_state)
             month_results = saved_state['data']
+            print(month_results)
             processed_files = set(saved_state['processed_files'])
+            print(processed_files)
         # except json.JSONDecodeError:
         #     pass 
 
